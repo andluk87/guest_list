@@ -32,12 +32,20 @@ class Core:
 
 		response = self.talk(["/login"])
 		challenge = next((attrs['=ret'] for _, attrs in response if '=ret' in attrs), None)
+		password_login = ["/login", "=name=" + username, "=password=" + pwd]
 		if challenge is None:
-			words = ["/login", "=name=" + username, "=password=" + pwd]
-		else:
-			digest = md5('\x00' + pwd + binascii.unhexlify(challenge)).hexdigest()
-			words = ["/login", "=name=" + username, "=response=00" + digest]
-		self.response_handler(self.talk(words))
+			self.response_handler(self.talk(password_login))
+			return
+
+		password_bytes = pwd.encode('utf-8') if isinstance(pwd, unicode) else pwd
+		digest = md5(b'\x00' + password_bytes + binascii.unhexlify(challenge)).hexdigest()
+		response = self.talk(["/login", "=name=" + username, "=response=00" + digest])
+		# Some RouterOS versions advertise a challenge but accept password login.
+		if any(reply == '!trap' and attrs.get('=message') in
+		       ('invalid user name or password', 'invalid user name or password (6)')
+		       for reply, attrs in response):
+			response = self.talk(password_login)
+		self.response_handler(response)
 
 	def talk(self, words):
 		if self.writeSentence(words) == 0: return
