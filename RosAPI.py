@@ -202,3 +202,11 @@ class Networking(Core):
 		response = Core.talk(self, word)
 		response = Core.response_handler(self, response)
 		return response
+
+def test():
+	tik = Core("172.16.1.1", DEBUG=True)
+	tik.login("admin", "")
+	tik.run_interpreter()
+
+if __name__ == "__main__":
+	test()

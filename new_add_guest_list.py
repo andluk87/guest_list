@@ -19,8 +19,8 @@ LOG = logging.getLogger(__name__)
 SOCKET_PATH = './uds_socket'
 LIST_NAME = 'guest_list'
 EXCLUDED = {'0.0.0.0'}
-ACL_URL = os.environ.get('GUEST_ACL_URL')
-ACL_PROXY = os.environ.get('GUEST_ACL_PROXY')
+ACL_URL = os.environ.get('GUEST_ACL_URL', 'http://10.200.131.253/chukotka2/api/acl_list')
+ACL_PROXY = os.environ.get('GUEST_ACL_PROXY', 'http://10.198.130.6:8080')
 BACKUP_DIR = os.environ.get('GUEST_BACKUP_DIR', '/home/backups/inet_json_n')
 ROUTER_USER = os.environ.get('GUEST_ROUTER_USER')
 
@@ -252,7 +252,6 @@ def stop_service(signum, frame):
 if __name__ == '__main__':
     signal.signal(signal.SIGTERM, stop_service)
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
-    for name in ('GUEST_ACL_URL', 'GUEST_ROUTER_USER'):
-        if not os.environ.get(name):
-            raise SystemExit('Set %s before starting the service' % name)
+    if not ROUTER_USER:
+        raise SystemExit('Set GUEST_ROUTER_USER before starting the service')
     serve()
