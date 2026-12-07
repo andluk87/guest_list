@@ -1,0 +1,5 @@
+*
+!requirements.txt
+!guestapp/
+!guestapp/**
+**/__pycache__/

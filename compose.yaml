@@ -1,0 +1,21 @@
+services:
+  guest-list:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-3000}:3000"
+    environment:
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}"
+      DATA_KEY: "${DATA_KEY:?Set DATA_KEY in .env}"
+      ACL_URL: "${ACL_URL:-http://10.200.131.253/chukotka2/api/acl_list}"
+      ACL_PROXY: "${ACL_PROXY:-http://10.198.130.6:8080}"
+      SYNC_INTERVAL: "${SYNC_INTERVAL:-0}"
+    volumes:
+      - guest-list-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+volumes:
+  guest-list-data:

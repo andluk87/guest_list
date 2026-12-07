@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Guest List · {% block title %}MikroTik{% endblock %}</title>
+  <style>
+    *{box-sizing:border-box}body{margin:0;background:#f2f5f8;color:#14253b;font:16px/1.5 system-ui,sans-serif}
+    header{background:#112941;color:#fff}header>div,main{max-width:1080px;margin:auto;padding:20px 24px}
+    header>div,.bar,.actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+    main{padding-block:32px}.panel{background:white;border:1px solid #dce5ee;border-radius:12px;padding:22px;margin-bottom:20px}
+    .narrow{max-width:560px;margin-inline:auto}h1,h2{line-height:1.15;margin:0 0 16px}h1{font-size:28px}h2{font-size:20px}
+    form{margin:0}.fields{display:flex;align-items:end;gap:12px;flex-wrap:wrap}.fields label{flex:1 1 200px}
+    label{display:block;font-weight:600;margin-bottom:8px}input:not([type=checkbox]),select{display:block;width:100%;margin-top:5px;padding:9px 10px;border:1px solid #aebccd;border-radius:6px;background:white;color:inherit;font:inherit}
+    button,.button{display:inline-block;background:#12675b;color:white;border:0;border-radius:6px;padding:10px 14px;font:inherit;font-weight:650;text-decoration:none;cursor:pointer}
+    button:disabled{opacity:.55;cursor:default}.quiet{background:#e8eff6;color:#173650}a{color:#145c63}
+    .table{overflow:auto}table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:9px 10px;border-bottom:1px solid #e3ebf2;vertical-align:top}th{color:#506077;font-size:14px}
+    .muted{color:#51647a}.error{color:#9a262b}.ok{color:#17665b}code{overflow-wrap:anywhere}
+  </style>
+</head>
+<body>
+  <header><div><strong>MikroTik / Guest List</strong>{% if session.admin %}
+    <form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf" value="{{ session.csrf }}"><button class="quiet">Выйти</button></form>
+  {% endif %}</div></header>
+  <main>{% block content %}{% endblock %}</main>
+</body>
+</html>

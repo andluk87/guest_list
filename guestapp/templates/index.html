@@ -1,0 +1,47 @@
+{% extends 'base.html' %}
+{% block content %}
+<section class="panel">
+  <h1>Проверка блокировки</h1>
+  <form class="fields" method="post" action="{{ url_for('lookup') }}">
+    <input type="hidden" name="csrf" value="{{ session.csrf }}">
+    <label>IPv4 или PPP-логин<input name="query" value="{{ query|default('') }}" required></label>
+    <label>MikroTik<select name="router_id"><option value="">Только источник ACL</option>
+      {% for router in routers %}<option value="{{ router.id }}"{% if router.name == selected_router %} selected{% endif %}>{{ router.name }} · {{ router.host }}</option>{% endfor %}
+    </select></label>
+    <button>Проверить</button>
+  </form>
+  {% if lookup_error %}<p role="alert" class="error">{{ lookup_error }}</p>{% endif %}
+  {% if found is defined %}
+    {% if not found %}<p>Активных PPP-сессий для этого логина нет.</p>{% endif %}
+    {% for item in found %}
+      <p><strong>{{ item.ip }}</strong> · ACL: {{ 'в списке блокировки' if item.blocked else 'нет в списке блокировки' }}
+      {% if selected_router %}<br>{{ selected_router }} · guest_list: {{ item.comments|join(', ') if item.comments else 'запись отсутствует' }}{% endif %}</p>
+    {% endfor %}
+  {% endif %}
+</section>
+<section class="panel">
+  <div class="bar"><h2>Маршрутизаторы</h2><a class="button" href="{{ url_for('edit_router') }}">Добавить MikroTik</a></div>
+  {% if routers %}
+    <div class="table"><table><thead><tr><th>Название</th><th>Адрес</th><th>RouterOS</th><th>Логин API</th><th></th></tr></thead><tbody>
+    {% for router in routers %}<tr><td>{{ router.name }}</td><td>{{ router.host }}:{{ router.port }}{% if router.tls %} · TLS{% endif %}</td><td>{{ router.version }}</td><td>{{ router.username }}</td><td><a href="{{ url_for('edit_router',router_id=router.id) }}">Настроить</a></td></tr>{% endfor %}
+    </tbody></table></div>
+  {% else %}<p class="muted">Маршрутизаторы ещё не добавлены.</p>{% endif %}
+</section>
+<section class="panel">
+  <div class="bar"><h2>Синхронизация guest_list</h2>
+    <div class="actions">
+      {% if running %}<a href="{{ url_for('index') }}">Обновить статус</a>{% endif %}
+      <form method="post" action="{{ url_for('sync') }}"><input type="hidden" name="csrf" value="{{ session.csrf }}"><button{% if running or not routers %} disabled{% endif %}>{{ 'Выполняется' if running else 'Синхронизировать' }}</button></form>
+    </div>
+  </div>
+  {% if status %}
+    {% if status.error %}<p role="alert" class="error">{{ status.error }}</p>{% else %}
+      <p class="muted">{{ status.updated }} · Адресов в ACL: {{ status.size }}</p>
+      <div class="table"><table><thead><tr><th>MikroTik</th><th>Результат</th></tr></thead><tbody>
+        {% for result in status.results %}<tr><td>{{ result.name }} · {{ result.host }}</td>
+          <td>{% if result.error %}<span class="error">{{ result.error }}</span>{% else %}<span class="ok">Добавлено {{ result.added }}, удалено {{ result.removed }}</span>{% endif %}</td></tr>{% endfor %}
+      </tbody></table></div>
+    {% endif %}
+  {% endif %}
+</section>
+{% endblock %}

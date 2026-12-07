@@ -1,0 +1,24 @@
+{% extends 'base.html' %}
+{% set is_edit = editing or (router and router.id) %}
+{% block title %}Настройки MikroTik{% endblock %}
+{% block content %}
+<section class="panel narrow">
+  <h1>{{ 'Настройки MikroTik' if is_edit else 'Добавить MikroTik' }}</h1>
+  {% if error %}<p role="alert" class="error">{{ error }}</p>{% endif %}
+  <form method="post">
+    <input type="hidden" name="csrf" value="{{ session.csrf }}">
+    <label>Название<input name="name" value="{{ router.name if router else '' }}" required></label>
+    <div class="fields">
+      <label>IP или DNS-имя<input name="host" value="{{ router.host if router else '' }}" required></label>
+      <label>Порт API<input type="number" name="port" min="1" max="65535" value="{{ router.port if router else 8728 }}" required></label>
+    </div>
+    <label>Версия RouterOS<select name="version">{% for version in [5,6,7] %}
+      <option value="{{ version }}"{% if (router.version|int if router else 7) == version %} selected{% endif %}>RouterOS {{ version }}</option>
+    {% endfor %}</select></label>
+    <label><input name="tls" type="checkbox"{% if router and router.tls %} checked{% endif %}> API с TLS</label>
+    <label>Логин API<input name="username" value="{{ router.username if router else '' }}" required></label>
+    <label>Пароль API<input name="password" type="password" autocomplete="new-password"{% if is_edit %} placeholder="Оставьте пустым, чтобы сохранить пароль"{% else %} required{% endif %}></label>
+    <div class="actions"><a href="{{ url_for('index') }}">Назад</a><button>Сохранить</button></div>
+  </form>
+</section>
+{% endblock %}
