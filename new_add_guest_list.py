@@ -1,11 +1,13 @@
 #!/usr/bin/env python2
 # -*- coding: utf-8 -*-
 import errno
+import fcntl
 import json
 import logging
 import os
 import signal
 import socket
+import stat
 import threading
 import time
 import urllib2
@@ -225,10 +227,48 @@ class GuestListService(object):
             return
 
 
+def bind_socket(server, path):
+    try:
+        server.bind(path)
+        return
+    except socket.error as error:
+        if error.errno != errno.EADDRINUSE:
+            raise
+
+    if not stat.S_ISSOCK(os.lstat(path).st_mode):
+        raise SystemExit('Socket path exists and is not a Unix socket: %s' % path)
+
+    with closing(socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)) as probe:
+        probe.settimeout(1)
+        try:
+            probe.connect(path)
+        except socket.error as error:
+            if error.errno != errno.ECONNREFUSED:
+                raise
+        else:
+            raise SystemExit('Another process is already listening on %s' % path)
+
+    os.unlink(path)
+    server.bind(path)
+    LOG.info('Replaced stale Unix socket %s', path)
+
+
 def serve():
+    # Keep the lock file in place so overlapping launches use the same inode.
+    with open(SOCKET_PATH + '.lock', 'a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except IOError as error:
+            if error.errno in (errno.EACCES, errno.EAGAIN):
+                raise SystemExit('Another guest list service is already running on %s' % SOCKET_PATH)
+            raise
+        serve_locked()
+
+
+def serve_locked():
     service = GuestListService()
     with closing(socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)) as server:
-        server.bind(SOCKET_PATH)
+        bind_socket(server, SOCKET_PATH)
         try:
             server.listen(16)
             worker = threading.Thread(target=service.run)
