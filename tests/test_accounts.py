@@ -29,13 +29,27 @@ class AccountsTest(unittest.TestCase):
         client.get('/login')
         return self.post(client, '/login', {'username': username, 'password': password})
 
-    def add_user(self, permissions):
+    def add_user(self, permissions, change_first=True):
         self.admin.get('/users/new')
         self.assertEqual(self.post(self.admin, '/users/new', {
-            'username': 'tech', 'password': 'operator-password', 'active': 'on',
+            'username': 'tech', 'password': 'temporary-password', 'active': 'on',
             'permissions': permissions,
         }).status_code, 302)
+        if change_first:
+            client = self.app.test_client()
+            self.assertTrue(self.login(client, 'tech', 'temporary-password').location.endswith('/password/change'))
+            client.get('/password/change')
+            result = self.post(client, '/password/change', {
+                'current_password': 'temporary-password', 'password': 'operator-password',
+                'repeat_password': 'operator-password',
+            })
+            self.assertEqual(result.status_code, 302)
+            self.post_after_get(client, '/logout')
         return next(row for row in self.app.extensions['accounts'].all() if row['username'] == 'tech')
+
+    def post_after_get(self, client, url):
+        client.get('/')
+        return self.post(client, url, {})
 
     def issue_token(self, user_id):
         page = self.post(self.admin, f'/users/{user_id}/tokens', {'label': 'workstation', 'days': '1'})
@@ -116,3 +130,47 @@ class AccountsTest(unittest.TestCase):
             'username': 'escalation', 'password': 'operator-password', 'active': 'on',
             'permissions': ['settings'],
         }).status_code, 403)
+
+    def test_temporary_password_and_admin_recovery(self):
+        account = self.add_user(['history'], change_first=False)
+        user_id = account['id']
+        service = self.app.extensions['accounts']
+        client = self.app.test_client()
+        self.assertTrue(self.login(client, 'tech', 'temporary-password').location.endswith('/password/change'))
+        self.assertTrue(client.get('/history').location.endswith('/password/change'))
+        self.assertTrue(client.get('/status').location.endswith('/password/change'))
+        client.get('/password/change')
+        self.assertEqual(self.post(self.admin, f'/users/{user_id}/tokens',
+                                   {'label': 'before change', 'days': '1'}).status_code, 400)
+        self.assertEqual(self.post(client, '/password/change', {
+            'current_password': 'temporary-password', 'password': 'temporary-password',
+            'repeat_password': 'temporary-password',
+        }).status_code, 400)
+        self.assertEqual(self.post(client, '/password/change', {
+            'current_password': 'temporary-password', 'password': 'personal-password',
+            'repeat_password': 'personal-password',
+        }).status_code, 302)
+        self.assertEqual(client.get('/history').status_code, 200)
+        second = self.app.test_client()
+        self.assertEqual(self.login(second, 'tech', 'personal-password').status_code, 302)
+        token = self.issue_token(user_id)
+        token_client = self.app.test_client()
+        token_client.get('/login/token')
+        self.assertEqual(self.post(token_client, '/login/token', {'token': token}).status_code, 302)
+        self.assertEqual(service.active_sessions(user_id), 3)
+        self.assertEqual(self.post(self.admin, f'/users/{user_id}/password-reset',
+                                   {'password': 'recovery-password'}).status_code, 302)
+        self.assertEqual(service.active_sessions(user_id), 0)
+        for previous in client, second, token_client:
+            self.assertTrue(previous.get('/history').location.endswith('/login'))
+        self.assertEqual(self.login(second, 'tech', 'personal-password').status_code, 401)
+        token_client.get('/login/token')
+        self.assertEqual(self.post(token_client, '/login/token', {'token': token}).status_code, 401)
+        self.assertTrue(self.login(second, 'tech', 'recovery-password').location.endswith('/password/change'))
+        second.get('/password/change')
+        self.assertEqual(self.post(second, '/password/change', {
+            'current_password': 'recovery-password', 'password': 'my-recovered-password',
+            'repeat_password': 'my-recovered-password',
+        }).status_code, 302)
+        self.assertEqual(second.get('/history').status_code, 200)
+        self.assertEqual(self.login(client, 'tech', 'recovery-password').status_code, 401)

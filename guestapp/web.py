@@ -157,16 +157,17 @@ def create_app(config=None):
         'blocks': 'blocks', 'differences': 'differences', 'history': 'history',
         'history_detail': 'history', 'preview': 'sync', 'sync': 'sync',
         'settings': 'settings', 'users': 'users', 'user_edit': 'users',
-        'token_issue': 'users', 'token_revoke': 'users',
+        'token_issue': 'users', 'token_revoke': 'users', 'password_reset': 'users',
         'bulk_routers': 'router_write', 'profiles': 'api_profiles', 'profile_edit': 'api_profiles',
         'sources': 'sources', 'source_edit': 'sources', 'source_history': 'sources',
         'source_refresh': 'sources',
     }
     public = {'login', 'login_token', 'health', 'static'}
-    authenticated = {'index', 'status', 'logout', 'set_theme'}
+    authenticated = {'index', 'status', 'logout', 'set_theme', 'password_change'}
 
     def can(permission):
-        return bool(g.get('account') and permission in g.account['permissions'])
+        return bool(g.get('account') and not g.account['must_change_password']
+                    and permission in g.account['permissions'])
 
     @app.context_processor
     def viewer():
@@ -180,13 +181,14 @@ def create_app(config=None):
             return
         chosen = request.cookies.get('guest_theme')
         g.theme = chosen if chosen in {'light', 'dark', 'compact'} else 'light'
-        if session.get('account_id') is not None:
-            g.account = accounts.valid_session(session['account_id'], session.get('revision'),
-                                               session.get('token_id'))
+        if session.get('session_id'):
+            g.account = accounts.valid_session(session['session_id'])
             if not g.account:
                 session.clear()
         if endpoint not in public and not g.get('account'):
             return redirect(url_for('login'))
+        if g.get('account') and g.account['must_change_password'] and endpoint not in {'password_change', 'logout'}:
+            return redirect(url_for('password_change'))
         if endpoint not in public | authenticated and not can(required.get(endpoint)):
             abort(403)
         if endpoint in {'preview', 'sync'} and (
@@ -229,13 +231,11 @@ def create_app(config=None):
     def sign_in(account, token_id=None):
         with attempt_lock:
             attempts.pop(request.remote_addr or 'local', None)
+        accounts.close_session(session.get('session_id'))
         session.clear()
         session.permanent = True
-        session['account_id'] = account['id']
-        session['revision'] = account['revision']
-        if token_id is not None:
-            session['token_id'] = token_id
-        return redirect(url_for('index'))
+        session['session_id'] = accounts.open_session(account, token_id, app.permanent_session_lifetime)
+        return redirect(url_for('password_change' if account['must_change_password'] else 'index'))
 
     @app.route('/login', methods=['GET', 'POST'])
     def login():
@@ -276,8 +276,25 @@ def create_app(config=None):
 
     @app.post('/logout')
     def logout():
+        accounts.close_session(session.get('session_id'))
         session.clear()
         return redirect(url_for('login'))
+
+    @app.route('/password/change', methods=['GET', 'POST'])
+    def password_change():
+        if not g.account['must_change_password']:
+            return redirect(url_for('index'))
+        if request.method == 'GET':
+            return render_template('password_change.html')
+        new_password = request.form.get('password', '')
+        if new_password != request.form.get('repeat_password'):
+            return render_template('password_change.html', error='Новые пароли не совпадают'), 400
+        try:
+            account = accounts.change_password(g.account, request.form.get('current_password', ''), new_password)
+        except ValueError as error:
+            return render_template('password_change.html', error=str(error)), 400
+        operations.audit('Смена временного пароля', {'username': account['username']}, actor=account['username'])
+        return sign_in(account)
 
     @app.get('/health')
     def health():
@@ -722,7 +739,9 @@ def create_app(config=None):
     def user_page(account, **context):
         return render_template('user.html', user=account,
                                tokens=accounts.tokens(account['id']) if account and account.get('id') else [],
-                               token_now=timestamp(), grantable=g.account['permissions'], **context)
+                               token_now=timestamp(), grantable=g.account['permissions'],
+                               active_sessions=accounts.active_sessions(account['id']) if account and account.get('id') else 0,
+                               **context)
 
     @app.route('/users/new', methods=['GET', 'POST'], defaults={'account_id': None})
     @app.route('/users/<int:account_id>', methods=['GET', 'POST'])
@@ -748,6 +767,22 @@ def create_app(config=None):
                              error=message), 400
         operations.audit('Настройки учётной записи', {'username': username}, actor=g.account['username'])
         return redirect(url_for('users'))
+
+    @app.post('/users/<int:account_id>/password-reset')
+    def password_reset(account_id):
+        account = accounts.get(account_id)
+        if not account:
+            abort(404)
+        if not can_manage(account):
+            abort(403)
+        if account['bootstrap']:
+            abort(400, 'Пароль основного администратора задаётся через .env')
+        try:
+            accounts.reset_password(account_id, request.form.get('password', ''))
+        except ValueError as error:
+            return user_page(account, error=str(error)), 400
+        operations.audit('Сброс пароля и сессий', {'username': account['username']}, actor=g.account['username'])
+        return redirect(url_for('user_edit', account_id=account_id))
 
     @app.post('/users/<int:account_id>/tokens')
     def token_issue(account_id):

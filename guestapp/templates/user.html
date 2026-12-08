@@ -11,7 +11,7 @@
       <input type="hidden" name="csrf" value="{{ session.csrf }}">
       <div class="fields">
         <label>Логин<input name="username" value="{{ user.username if user else '' }}" maxlength="64" autocomplete="off" required></label>
-        <label>Пароль<input type="password" name="password" minlength="12" maxlength="512" autocomplete="new-password"{% if not user or not user.id %} required{% else %} placeholder="Оставьте пустым, чтобы сохранить"{% endif %}></label>
+        {% if not user or not user.id %}<label>Временный пароль<input type="password" name="password" minlength="12" maxlength="512" autocomplete="new-password" required></label>{% endif %}
       </div>
       <label><input type="checkbox" name="active"{% if not user or user.active %} checked{% endif %}> Учётная запись активна</label>
       <fieldset><legend>Права доступа к сервисам</legend>
@@ -28,12 +28,25 @@
 </section>
 {% if user and user.id %}
 <section class="panel">
+  <h2>Пароль и сессии</h2>
+  <p>Активных сессий: <strong data-active-sessions>{{ active_sessions }}</strong>.</p>
+  {% if user.must_change_password %}<p class="badge">Ожидает смены временного пароля</p>{% endif %}
+  {% if not user.bootstrap %}
+  <p>Сброс завершает все сессии пользователя и отзывает его токены входа. При следующем входе он должен заменить временный пароль.</p>
+  <form method="post" action="{{ url_for('password_reset', account_id=user.id) }}" class="fields">
+    <input type="hidden" name="csrf" value="{{ session.csrf }}">
+    <label>Новый временный пароль<input type="password" name="password" minlength="12" maxlength="512" autocomplete="new-password" required></label>
+    <button>Установить пароль и сбросить сессии</button>
+  </form>
+  {% endif %}
+</section>
+<section class="panel">
   <h2>Токены входа</h2>
   {% if issued_token %}
   <p class="ok" role="status">Токен создан. Скопируйте его сейчас: повторно он не отображается.</p>
   <code class="token-display">{{ issued_token }}</code>
   {% endif %}
-  {% if user.active %}
+  {% if user.active and not user.must_change_password %}
     <form class="fields" method="post" action="{{ url_for('token_issue', account_id=user.id) }}">
       <input type="hidden" name="csrf" value="{{ session.csrf }}">
       <label>Название токена<input name="label" maxlength="80" placeholder="Например, дежурная смена" required></label>
