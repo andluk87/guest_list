@@ -19,41 +19,22 @@ from flask import Flask, Response, abort, g, redirect, render_template, request,
 from .accounts import Accounts, SERVICES, timestamp
 from .routeros import RouterError, connect
 from .operations import LABELS, LIMITS, Operations, now
+from .sources import DEFAULT_PARSER, FORMATS, MODES, parse_addresses, validate_url
 from .sync import enabled, entries_for, exact_ip
 
 MAX_RESPONSE = 4 * 1024 * 1024
 
 
-class AclAddresses(set):
-    def __init__(self):
-        super().__init__()
-        self.reasons = {}
-
-
-def fetch_acl(url, proxy):
+def fetch_acl(url, proxy, parser=None):
     opener = build_opener(ProxyHandler({'http': proxy, 'https': proxy} if proxy else {}))
     with opener.open(url, timeout=12) as response:
         payload = response.read(MAX_RESPONSE + 1)
+        expected = getattr(response, 'headers', {}).get('Content-Length')
+        if expected is not None and len(payload) != int(expected):
+            raise ValueError('Получен неполный ответ ACL')
     if len(payload) > MAX_RESPONSE:
         raise ValueError('Ответ ACL слишком большой')
-    items = json.loads(payload)
-    if not isinstance(items, list):
-        raise ValueError('ACL должен содержать JSON-массив')
-    addresses = AclAddresses()
-    for item in items:
-        reason = None
-        if isinstance(item, dict):
-            reason = item.get('reason')
-            item = item.get('ip')
-        if not isinstance(item, str) or (reason is not None and not isinstance(reason, str)):
-            raise ValueError('ACL должен содержать IPv4 или объекты с полями ip и reason')
-        ip = str(ipaddress.IPv4Address(item))
-        if ip == '0.0.0.0':
-            continue
-        addresses.add(ip)
-        if reason:
-            addresses.reasons[ip] = reason
-    return addresses
+    return parse_addresses(payload, parser)
 
 
 def create_app(config=None):
@@ -92,19 +73,33 @@ def create_app(config=None):
             port INTEGER NOT NULL, version INTEGER NOT NULL, username TEXT NOT NULL,
             password BLOB NOT NULL, tls INTEGER NOT NULL, UNIQUE(host, port)
         )""")
+        db.executescript("""
+            CREATE TABLE IF NOT EXISTS api_profiles (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL,
+                username TEXT NOT NULL, password BLOB NOT NULL);
+            CREATE TABLE IF NOT EXISTS acl_sources (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL,
+                url TEXT NOT NULL, proxy TEXT NOT NULL, parser TEXT NOT NULL);
+        """)
         columns = {row['name'] for row in db.execute('PRAGMA table_info(routers)')}
         for name, definition in (
             ('list_name', "TEXT NOT NULL DEFAULT 'guest_list'"),
             ('connect_timeout', 'INTEGER'),
             ('active', 'INTEGER NOT NULL DEFAULT 1'),
             ('auto_sync', 'INTEGER NOT NULL DEFAULT 1'),
+            ('profile_id', 'INTEGER'),
+            ('source_id', 'INTEGER'),
+            ('distribution', "TEXT NOT NULL DEFAULT 'ppp'"),
         ):
             if name not in columns:
                 db.execute(f'ALTER TABLE routers ADD COLUMN {name} {definition}')
 
     def get_routers():
         with closing(database()) as db:
-            return db.execute('SELECT * FROM routers ORDER BY name, host').fetchall()
+            return db.execute('''SELECT r.*, p.name AS profile_name, s.name AS source_name
+                                 FROM routers r LEFT JOIN api_profiles p ON p.id=r.profile_id
+                                 LEFT JOIN acl_sources s ON s.id=COALESCE(r.source_id,0)
+                                 ORDER BY r.name,r.host''').fetchall()
 
     def get_router(router_id):
         with closing(database()) as db:
@@ -113,11 +108,42 @@ def create_app(config=None):
             abort(404)
         return row
 
-    def acl():
-        return fetch_acl(app.config['ACL_URL'], app.config['ACL_PROXY'])
+    def source_list():
+        with closing(database()) as db:
+            rows = db.execute('SELECT id,name FROM acl_sources ORDER BY (id<>0), name').fetchall()
+        return rows if any(row['id'] == 0 for row in rows) else [{'id': 0, 'name': 'По умолчанию'}, *rows]
+
+    def read_source(source_id):
+        with closing(database()) as db:
+            row = db.execute('SELECT * FROM acl_sources WHERE id=?', (source_id,)).fetchone()
+        if row:
+            return dict(row) | {'parser': json.loads(row['parser'])}
+        if source_id == 0:
+            return {'id': 0, 'name': 'По умолчанию', 'url': app.config['ACL_URL'],
+                    'proxy': app.config['ACL_PROXY'], 'parser': DEFAULT_PARSER}
+        return None
+
+    def acl(source_id=0):
+        source = read_source(source_id)
+        if not source:
+            raise ValueError('Источник не найден')
+        if source['parser'] == DEFAULT_PARSER:
+            return fetch_acl(source['url'], source['proxy'])
+        return fetch_acl(source['url'], source['proxy'], source['parser'])
+
+    def profile_list():
+        with closing(database()) as db:
+            return db.execute('SELECT id,name,username FROM api_profiles ORDER BY name').fetchall()
 
     def router_connection(router):
-        return connect(router, cipher.decrypt(router['password']).decode())
+        profile_id = router['profile_id']
+        if not profile_id:
+            return connect(router, cipher.decrypt(router['password']).decode())
+        with closing(database()) as db:
+            profile = db.execute('SELECT username,password FROM api_profiles WHERE id=?', (profile_id,)).fetchone()
+        if not profile:
+            raise ValueError('Профиль API не найден')
+        return connect(dict(router) | {'username': profile['username']}, cipher.decrypt(profile['password']).decode())
 
     operations = Operations(database, acl, get_routers, router_connection, app.config)
     app.extensions['operations'] = operations
@@ -131,6 +157,8 @@ def create_app(config=None):
         'history_detail': 'history', 'preview': 'sync', 'sync': 'sync',
         'settings': 'settings', 'users': 'users', 'user_edit': 'users',
         'token_issue': 'users', 'token_revoke': 'users',
+        'bulk_routers': 'router_write', 'profiles': 'api_profiles', 'profile_edit': 'api_profiles',
+        'sources': 'sources', 'source_edit': 'sources',
     }
     public = {'login', 'login_token', 'health', 'static'}
     authenticated = {'index', 'status', 'logout', 'set_theme'}
@@ -288,9 +316,14 @@ def create_app(config=None):
         observed = operations.observations()
         views = [observed[row['id']] for row in routers if row['active'] and row['id'] in observed]
         with closing(database()) as db:
-            count = db.execute('SELECT count(*) FROM acl_state WHERE present=1').fetchone()[0]
+            count = db.execute('''SELECT count(*) FROM (SELECT ip FROM acl_state WHERE present=1
+                                UNION SELECT ip FROM source_acl_state WHERE present=1)''').fetchone()[0]
             latest = db.execute("SELECT body FROM operations WHERE mode IN ('Вручную','Автоматически','Восстановление') ORDER BY id DESC LIMIT 1").fetchone()
-        source_known = not operations.metadata('acl_error') and operations.metadata('acl_checked')
+        ids = {row['source_id'] or 0 for row in routers if row['active']} or {0}
+        suffixes = [f':{i}' if i else '' for i in ids]
+        source_errors = [operations.metadata('acl_error' + suffix) for suffix in suffixes]
+        source_times = [operations.metadata('acl_checked' + suffix) for suffix in suffixes]
+        source_known = not any(source_errors) and all(source_times)
         progress = dict(operations.progress)
         if 'started' in progress:
             progress['elapsed'] = int(time.monotonic() - progress.pop('started'))
@@ -298,8 +331,8 @@ def create_app(config=None):
         return {'routers': len(routers), 'available': sum('error' not in row for row in views),
                 'active_routers': active, 'unreachable': sum('error' in row for row in views),
                 'unchecked': active - len(views),
-                'acl_checked': localtime(operations.metadata('acl_checked')),
-                'acl_error': operations.metadata('acl_error'),
+                'acl_checked': localtime(max(filter(None, source_times), default=None)),
+                'acl_error': '; '.join(dict.fromkeys(error for error in source_errors if error)),
                 'recent': [{**{key: row[key] for key in ('id', 'mode', 'actor')},
                             'started': localtime(row['started']),
                             'stage': row['body'].get('stage', 'Записано' if row['finished'] else 'Выполняется')}
@@ -315,7 +348,7 @@ def create_app(config=None):
 
     def dashboard(**kwargs):
         return render_template('index.html', routers=get_routers() if can('routers') else [],
-                               stats=metrics(), **kwargs)
+                               stats=metrics(), sources=source_list() if can('lookup') else [], **kwargs)
 
     @app.get('/')
     def index():
@@ -327,52 +360,120 @@ def create_app(config=None):
 
     @app.get('/routers')
     def routers():
-        return render_template('routers.html', routers=get_routers(), observed=operations.observations())
+        return render_template('routers.html', routers=get_routers(), observed=operations.observations(), modes=MODES)
+
+    def router_form(template, **context):
+        return render_template(template, profiles=profile_list() if can('api_profiles') else [],
+                               sources=source_list(), modes=MODES, **context)
+
+    def router_options(form, router=None):
+        version, port = int(form.get('version', '')), int(form.get('port', ''))
+        if not 1 <= port <= 65535 or version not in (5, 6, 7):
+            raise ValueError('Проверьте порт и версию RouterOS')
+        list_name = form.get('list_name', 'guest_list').strip()
+        timeout = form.get('connect_timeout', '').strip()
+        timeout = int(timeout) if timeout else None
+        if not list_name or len(list_name) > 160 or (timeout is not None and not 1 <= timeout <= 120):
+            raise ValueError('Проверьте название Address List и таймаут')
+        profile_id = int(form.get('profile_id') or 0) or None
+        source_id = int(form.get('source_id') or 0) or None
+        distribution = form.get('distribution', 'ppp')
+        if distribution not in MODES or (source_id and not read_source(source_id)):
+            raise ValueError('Проверьте источник и правило распределения')
+        if profile_id:
+            if not can('api_profiles'):
+                abort(403)
+            if not any(row['id'] == profile_id for row in profile_list()):
+                raise ValueError('Профиль API не найден')
+            username, stored = '', b''
+        else:
+            username = form.get('username', '').strip()
+            password = form.get('password', '')
+            if not username or (not password and (router is None or router['profile_id'])):
+                raise ValueError('Укажите логин и пароль API или выберите профиль')
+            stored = cipher.encrypt(password.encode()) if password else router['password']
+        return (port, version, username, stored, int('tls' in form), list_name, timeout,
+                int('active' in form), int('auto_sync' in form), profile_id, source_id, distribution)
+
+    def endpoint(name, host):
+        name, host = name.strip(), host.strip()
+        if not name or len(name) > 160 or not host or len(host) > 253:
+            raise ValueError('Укажите название и IP или DNS-имя')
+        if any(char in '/?#@[];' or char.isspace() for char in host):
+            raise ValueError('Укажите IP или DNS-имя без схемы URL и порта')
+        if ':' in host:
+            ipaddress.IPv6Address(host)
+        return name, host.lower().rstrip('.')
+
+    router_fields = ('name,host,port,version,username,password,tls,list_name,connect_timeout,'
+                     'active,auto_sync,profile_id,source_id,distribution')
+    insert_router = f'INSERT INTO routers ({router_fields}) VALUES ({",".join("?" for _ in range(14))})'
 
     @app.route('/routers/new', methods=['GET', 'POST'], defaults={'router_id': None})
     @app.route('/routers/<int:router_id>/edit', methods=['GET', 'POST'])
     def edit_router(router_id):
         router = get_router(router_id) if router_id is not None else None
+        if router is not None and router['profile_id'] and not can('api_profiles'):
+            abort(403)
         if request.method == 'GET':
-            return render_template('router.html', router=router)
+            return router_form('router.html', router=router)
         form = request.form
-        name, host, username = (form.get(field, '').strip() for field in ('name', 'host', 'username'))
-        password = form.get('password', '')
         try:
-            version, port = int(form.get('version', '')), int(form.get('port', ''))
-            if not name or not host or not username or (router is None and not password):
-                raise ValueError('Заполните имя, адрес, логин и пароль')
-            if not 1 <= port <= 65535 or version not in (5, 6, 7):
-                raise ValueError('Проверьте порт и версию RouterOS')
-            if '/' in host or any(char.isspace() for char in host):
-                raise ValueError('Укажите IP или DNS-имя без схемы URL')
-            list_name = form.get('list_name', 'guest_list').strip()
-            timeout = form.get('connect_timeout', '').strip()
-            timeout = int(timeout) if timeout else None
-            if not list_name or (timeout is not None and not 1 <= timeout <= 120):
-                raise ValueError('Проверьте название Address List и таймаут')
-            stored = cipher.encrypt(password.encode()) if password else router['password']
-            values = (name, host, port, version, username, stored, int('tls' in form),
-                      list_name, timeout, int('active' in form), int('auto_sync' in form))
+            values = (*endpoint(form.get('name', ''), form.get('host', '')), *router_options(form, router))
             if not operations.lock.acquire(blocking=False):
-                return render_template('router.html', router=router, error='Идёт синхронизация'), 409
+                abort(409, 'Идёт синхронизация')
             try:
                 with closing(database()) as db, db:
                     if router is None:
-                        db.execute('INSERT INTO routers (name,host,port,version,username,password,tls,list_name,'
-                                   'connect_timeout,active,auto_sync) VALUES (?,?,?,?,?,?,?,?,?,?,?)', values)
+                        db.execute(insert_router, values)
                     else:
-                        db.execute('UPDATE routers SET name=?,host=?,port=?,version=?,username=?,password=?,'
-                                   'tls=?,list_name=?,connect_timeout=?,active=?,auto_sync=? WHERE id=?',
-                                   (*values, router_id))
+                        fields = ','.join(field + '=?' for field in router_fields.split(','))
+                        db.execute(f'UPDATE routers SET {fields} WHERE id=?', (*values, router_id))
                         db.execute('DELETE FROM observations WHERE router_id=?', (router_id,))
-                operations.audit('Настройки маршрутизатора', {'name': name, 'host': host}, actor=g.account['username'])
+                operations.audit('Настройки маршрутизатора', {'name': values[0], 'host': values[1]},
+                                 actor=g.account['username'])
             finally:
                 operations.lock.release()
         except (ValueError, sqlite3.IntegrityError) as error:
             message = 'Устройство с таким адресом и портом уже есть' if isinstance(
                 error, sqlite3.IntegrityError) else str(error)
-            return render_template('router.html', router=form, editing=router is not None, error=message), 400
+            return router_form('router.html', router=form, editing=router is not None, error=message), 400
+        return redirect(url_for('routers'))
+
+    @app.route('/routers/bulk', methods=['GET', 'POST'])
+    def bulk_routers():
+        if request.method == 'GET':
+            return router_form('router_bulk.html', router=None)
+        form = request.form
+        try:
+            options = router_options(form)
+            rows = []
+            for number, line in enumerate(form.get('devices', '').splitlines(), 1):
+                line = line.strip()
+                if not line:
+                    continue
+                name, separator, host = line.partition(';')
+                try:
+                    rows.append((*endpoint(name, host if separator else name), *options))
+                except ValueError as error:
+                    raise ValueError(f'Строка {number}: {error}') from error
+            if not 1 <= len(rows) <= 200:
+                raise ValueError('Укажите от 1 до 200 маршрутизаторов')
+            if not operations.lock.acquire(blocking=False):
+                abort(409, 'Идёт синхронизация')
+            try:
+                with closing(database()) as db, db:
+                    for row in rows:
+                        try:
+                            db.execute(insert_router, row)
+                        except sqlite3.IntegrityError as error:
+                            raise ValueError(f'Адрес {row[1]}:{row[2]} уже указан. Пакет не сохранён.') from error
+                operations.audit('Пакетное добавление маршрутизаторов', {'count': len(rows)},
+                                 actor=g.account['username'])
+            finally:
+                operations.lock.release()
+        except ValueError as error:
+            return router_form('router_bulk.html', router=form, devices=form.get('devices', ''), error=str(error)), 400
         return redirect(url_for('routers'))
 
     @app.post('/routers/<int:router_id>/delete')
@@ -445,12 +546,6 @@ def create_app(config=None):
         scope = request.form.get('router_id', '')
         if not query:
             return dashboard(lookup_error='Введите IP или PPP-логин'), 400
-        try:
-            addresses = operations.fresh_acl()
-            acl_error = None
-        except Exception as error:
-            addresses = None
-            acl_error = str(error) or type(error).__name__
         if scope and not can('routers'):
             abort(403)
         try:
@@ -465,6 +560,15 @@ def create_app(config=None):
             input_ip = None
         if not routers and not input_ip:
             return dashboard(lookup_error='Для PPP-логина выберите MikroTik', query=query), 400
+        chosen_source = request.form.get('source_id', 0, type=int)
+        source_addresses, source_errors = {}, {}
+        wanted_sources = {row['source_id'] or 0 for row in routers} if scope else {chosen_source}
+        for source_id in wanted_sources:
+            try:
+                source_addresses[source_id] = operations.fresh_acl(source_id)
+            except Exception as error:
+                source = read_source(source_id)
+                source_errors[source_id] = f'{source["name"] if source else source_id}: {str(error) or type(error).__name__}'
         found, endpoint_errors, per_router = [], [], []
         ips = {input_ip} if input_ip else set()
         for router in routers:
@@ -481,18 +585,19 @@ def create_app(config=None):
                             networks.append(ipaddress.IPv4Network(entry.get('address', ''), strict=False))
                         except ValueError:
                             continue
-                per_router.append((router['name'], networks))
+                per_router.append((router['name'], networks, router['source_id'] or 0))
             except Exception as error:
                 endpoint_errors.append(f"{router['name']}: {str(error) or type(error).__name__}")
-                per_router.append((router['name'], None))
-        for name, networks in per_router:
+                per_router.append((router['name'], None, router['source_id'] or 0))
+        for name, networks, source_id in per_router:
             for ip in sorted(ips):
                 listed = None if networks is None else any(ipaddress.IPv4Address(ip) in net for net in networks)
-                found.append((name, ip, listed))
+                found.append((name, ip, listed, source_id))
         if not scope and input_ip:
-            found.append(('Только ACL', input_ip, None))
+            found.append(('Только ACL', input_ip, None, chosen_source))
         results = []
-        for router_name, ip, present in found:
+        for router_name, ip, present, source_id in found:
+            addresses = source_addresses.get(source_id)
             expected = ip in addresses if addresses is not None else None
             if expected is None:
                 state = 'Ошибка получения ACL'
@@ -503,20 +608,33 @@ def create_app(config=None):
                          (False, True): 'Ожидает разблокировки', (False, False): 'Отсутствует в списках'}[expected, present]
             results.append({'router': router_name, 'ip': ip, 'acl': expected, 'listed': present, 'state': state})
         return dashboard(found=results, query=query, scope=scope, login_name=None if input_ip else query,
-                         check_time=now(), lookup_error=acl_error, endpoint_errors=endpoint_errors)
+                         check_time=now(), lookup_error='; '.join(source_errors.values()),
+                         endpoint_errors=endpoint_errors, selected_source=chosen_source)
 
     @app.get('/blocks')
     def blocks():
         query = request.args.get('q', '').strip().casefold()
         state = request.args.get('state', '')
         router_id = request.args.get('router_id', type=int)
+        source_id = request.args.get('source_id', type=int)
+        if router_id is not None:
+            source_id = get_router(router_id)['source_id'] or 0
         current_routers = [row for row in get_routers() if row['active']
-                           and (router_id is None or row['id'] == router_id)]
+                           and (router_id is None or row['id'] == router_id)
+                           and (source_id is None or (row['source_id'] or 0) == source_id)]
         observed = operations.observations()
         router_views = [(router, observed.get(router['id'], {})) for router in current_routers]
         address_sets = {router['id']: set(view.get('addresses', [])) for router, view in router_views}
         with closing(database()) as db:
-            raw = db.execute('SELECT * FROM acl_state WHERE present=1').fetchall()
+            defaults = ('SELECT ip,first_seen,changed,reason FROM acl_state WHERE present=1')
+            sources_query = ('SELECT ip,first_seen,changed,reason FROM source_acl_state WHERE present=1')
+            if source_id is None:
+                raw = db.execute(f'''SELECT ip,min(first_seen) AS first_seen,max(changed) AS changed,
+                                     max(reason) AS reason FROM ({defaults} UNION ALL {sources_query}) GROUP BY ip''').fetchall()
+            elif source_id == 0:
+                raw = db.execute(defaults).fetchall()
+            else:
+                raw = db.execute(sources_query + ' AND source_id=?', (source_id,)).fetchall()
         data = []
         for row in raw:
             ip = row['ip']
@@ -549,7 +667,9 @@ def create_app(config=None):
                             headers={'Content-Disposition': 'attachment; filename=guest-list.csv'})
         page = max(1, request.args.get('page', 1, type=int))
         return render_template('blocks.html', rows=data[(page-1)*50:page*50], total=len(data), page=page,
-                               routers=get_routers(), acl_error=operations.metadata('acl_error'))
+                               routers=get_routers(), sources=source_list(),
+                               acl_error=metrics().get('acl_error') if source_id is None
+                               else operations.metadata('acl_error' + (f':{source_id}' if source_id else '')))
 
     @app.get('/differences')
     def differences():
@@ -655,5 +775,104 @@ def create_app(config=None):
         operations.audit('Отзыв токена входа', {'username': account['username'], 'token_id': token_id},
                          actor=g.account['username'])
         return redirect(url_for('user_edit', account_id=account_id))
+
+    @app.get('/profiles')
+    def profiles():
+        return render_template('profiles.html', profiles=profile_list())
+
+    @app.route('/profiles/new', methods=['GET', 'POST'], defaults={'profile_id': None})
+    @app.route('/profiles/<int:profile_id>', methods=['GET', 'POST'])
+    def profile_edit(profile_id):
+        profile = next((row for row in profile_list() if row['id'] == profile_id), None)
+        if profile_id is not None and not profile:
+            abort(404)
+        if request.method == 'GET':
+            return render_template('profile.html', profile=profile)
+        form = request.form
+        name, username, password = form.get('name', '').strip(), form.get('username', '').strip(), form.get('password', '')
+        try:
+            if not name or not username or (profile is None and not password):
+                raise ValueError('Укажите название, логин и пароль API')
+            if not operations.lock.acquire(blocking=False):
+                abort(409, 'Идёт синхронизация')
+            try:
+                with closing(database()) as db, db:
+                    if profile is None:
+                        db.execute('INSERT INTO api_profiles (name,username,password) VALUES (?,?,?)',
+                                   (name, username, cipher.encrypt(password.encode())))
+                    elif password:
+                        db.execute('UPDATE api_profiles SET name=?,username=?,password=? WHERE id=?',
+                                   (name, username, cipher.encrypt(password.encode()), profile_id))
+                    else:
+                        db.execute('UPDATE api_profiles SET name=?,username=? WHERE id=?', (name, username, profile_id))
+                    db.execute('DELETE FROM observations WHERE router_id IN (SELECT id FROM routers WHERE profile_id=?)',
+                               (profile_id,))
+                operations.audit('Настройки профиля API', {'name': name}, actor=g.account['username'])
+            finally:
+                operations.lock.release()
+        except (ValueError, sqlite3.IntegrityError) as error:
+            return render_template('profile.html', profile={'id': profile_id, 'name': name, 'username': username},
+                                   error='Название профиля уже занято' if isinstance(error, sqlite3.IntegrityError)
+                                   else str(error)), 400
+        return redirect(url_for('profiles'))
+
+    @app.get('/sources')
+    def sources():
+        return render_template('sources.html', sources=[read_source(row['id']) for row in source_list()],
+                               formats=FORMATS)
+
+    def source_values(form):
+        name, url, proxy = (form.get(field, '').strip() for field in ('name', 'url', 'proxy'))
+        validate_url(url)
+        validate_url(proxy, proxy=True)
+        parser = {key: form.get(key, default).strip() for key, default in DEFAULT_PARSER.items()}
+        if not name or parser['format'] not in FORMATS:
+            raise ValueError('Укажите название и формат')
+        if parser['format'] == 'csv' and (not parser['ip_field'] or parser['delimiter'] not in {',', ';', '|'}):
+            raise ValueError('Для CSV укажите имя колонки IPv4 и разделитель')
+        return name, url, proxy, parser
+
+    @app.route('/sources/new', methods=['GET', 'POST'], defaults={'source_id': None})
+    @app.route('/sources/<int:source_id>', methods=['GET', 'POST'])
+    def source_edit(source_id):
+        source = read_source(source_id) if source_id is not None else None
+        if source_id is not None and not source:
+            abort(404)
+        if request.method == 'GET':
+            return render_template('source.html', source=source, formats=FORMATS, defaults=DEFAULT_PARSER)
+        form = request.form
+        try:
+            name, url, proxy, parser = source_values(form)
+            if form.get('action') == 'test':
+                entries = fetch_acl(url, proxy, parser)
+                return render_template('source.html', source={'id': source_id, 'name': name, 'url': url,
+                                       'proxy': proxy, 'parser': parser}, formats=FORMATS, defaults=DEFAULT_PARSER,
+                                       sample=sorted(entries)[:12], count=len(entries))
+            if not operations.lock.acquire(blocking=False):
+                abort(409, 'Идёт синхронизация')
+            try:
+                values = (name, url, proxy, json.dumps(parser))
+                with closing(database()) as db, db:
+                    if source_id is None:
+                        db.execute('INSERT INTO acl_sources (name,url,proxy,parser) VALUES (?,?,?,?)', values)
+                    elif source_id == 0:
+                        db.execute('''INSERT INTO acl_sources (id,name,url,proxy,parser) VALUES (0,?,?,?,?)
+                                      ON CONFLICT(id) DO UPDATE SET name=excluded.name,url=excluded.url,
+                                      proxy=excluded.proxy,parser=excluded.parser''', values)
+                    else:
+                        db.execute('UPDATE acl_sources SET name=?,url=?,proxy=?,parser=? WHERE id=?', (*values, source_id))
+                    db.execute('DELETE FROM observations WHERE router_id IN (SELECT id FROM routers WHERE COALESCE(source_id,0)=?)',
+                               (source_id,))
+                operations.audit('Настройки источника ACL', {'name': name}, actor=g.account['username'])
+            finally:
+                operations.lock.release()
+        except (ValueError, OSError, UnicodeError, csv.Error, sqlite3.IntegrityError) as error:
+            return render_template('source.html', source={'id': source_id, 'name': form.get('name', ''),
+                                   'url': form.get('url', ''), 'proxy': form.get('proxy', ''),
+                                   'parser': {key: form.get(key, value) for key, value in DEFAULT_PARSER.items()}},
+                                   formats=FORMATS, defaults=DEFAULT_PARSER,
+                                   error='Название источника уже занято' if isinstance(error, sqlite3.IntegrityError)
+                                   else str(error)), 400
+        return redirect(url_for('sources'))
 
     return app

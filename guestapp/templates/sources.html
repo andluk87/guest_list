@@ -1,0 +1,11 @@
+{% extends 'base.html' %}
+{% block title %}Источники ACL{% endblock %}
+{% block content %}
+<section class="panel">
+  <div class="bar"><h1>Источники ACL</h1><a class="button" href="{{ url_for('source_edit') }}">Добавить источник</a></div>
+  <p>Для каждого MikroTik выберите источник, Address List и правило распределения адресов.</p>
+  <div class="table"><table><thead><tr><th>Источник</th><th>Формат</th><th>URL</th><th>HTTP-прокси</th><th></th></tr></thead><tbody>
+  {% for source in sources %}<tr><td>{{ source.name }}{% if source.id == 0 %}<br><small>Источник по умолчанию</small>{% endif %}</td><td>{{ formats[source.parser.format] }}</td><td><code>{{ source.url }}</code></td><td><code>{{ source.proxy or 'Прямое подключение' }}</code></td><td><a href="{{ url_for('source_edit',source_id=source.id) }}">Настроить</a></td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+{% endblock %}

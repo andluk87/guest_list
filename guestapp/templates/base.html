@@ -11,9 +11,9 @@
   <aside class="sidebar">
     <a class="brand" href="{{ url_for('index') }}"><span class="brand-mark" aria-hidden="true">GL</span><span>Guest List<small>MikroTik</small></span></a>
     <nav aria-label="Разделы">
-      {% for endpoint,label,permission in [('index','Главная',none),('routers','Маршрутизаторы','routers'),('blocks','Список блокировок','blocks'),('differences','Расхождения','differences'),('history','История операций','history'),('settings','Настройки','settings'),('users','Пользователи','users')] %}
+      {% for endpoint,label,permission in [('index','Главная',none),('routers','Маршрутизаторы','routers'),('blocks','Список блокировок','blocks'),('differences','Расхождения','differences'),('history','История операций','history'),('profiles','Учётные записи API','api_profiles'),('sources','Источники ACL','sources'),('settings','Настройки','settings'),('users','Пользователи','users')] %}
       {% if not permission or can(permission) %}
-      <a href="{{ url_for(endpoint) }}"{% if request.endpoint == endpoint or (endpoint == 'routers' and request.endpoint in ['edit_router','router_entries']) or (endpoint == 'history' and request.endpoint in ['history_detail','preview']) or (endpoint == 'users' and request.endpoint in ['user_edit','token_issue','token_revoke']) %} aria-current="page"{% endif %}>{{ label }}</a>
+      <a href="{{ url_for(endpoint) }}"{% if request.endpoint == endpoint or (endpoint == 'routers' and request.endpoint in ['edit_router','router_entries','bulk_routers']) or (endpoint == 'history' and request.endpoint in ['history_detail','preview']) or (endpoint == 'users' and request.endpoint in ['user_edit','token_issue','token_revoke']) %} aria-current="page"{% endif %}>{{ label }}</a>
       {% endif %}
       {% endfor %}
     </nav>

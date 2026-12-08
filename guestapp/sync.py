@@ -34,7 +34,7 @@ def entries_for(api, router):
 
 
 def current_state(api, router, acl):
-    active = api.command('/ppp/active/print')
+    active = [] if router.get('distribution') == 'all' else api.command('/ppp/active/print')
     entries = entries_for(api, router)
     return make_plan(router, acl, active, entries)
 
@@ -45,7 +45,7 @@ def make_plan(router, acl, active, entries):
         ip = exact_ip(row.get('address', ''))
         if ip:
             sessions.setdefault(ip, []).append(row.get('name', ''))
-    desired = acl.intersection(sessions)
+    desired = set(acl) if router.get('distribution') == 'all' else acl.intersection(sessions)
     grouped = {}
     for row in entries:
         ip = exact_ip(row.get('address', ''))
@@ -82,7 +82,8 @@ def make_plan(router, acl, active, entries):
         if rows and ip not in additions and any(not enabled(row) for row in rows):
             issue('Отключена', 'Оставить')
     return {'router_id': router['id'], 'host': router['host'], 'name': router['name'],
-            'list_name': router['list_name'], 'port': router['port'], 'entries': entries, 'sessions': sessions,
+            'list_name': router['list_name'], 'port': router['port'], 'source_id': router.get('source_id') or 0,
+            'distribution': router.get('distribution', 'ppp'), 'entries': entries, 'sessions': sessions,
             'add': add, 'enable': enable, 'remove': removable, 'issues': issues,
             'expected_count': len(entries) + len(add) - len(removable)}
 
@@ -140,7 +141,7 @@ def restore_plan(plan, saved):
 def fingerprint(acl, plans, warnings, settings):
     details = []
     for plan in sorted(plans, key=lambda row: row['router_id']):
-        details.append([plan['router_id'], plan['host'], plan['port'], plan['list_name'],
+        details.append([plan['router_id'], plan['host'], plan['port'], plan['list_name'], plan.get('source_id'), plan.get('distribution'),
                         sorted(plan['add']), sorted(plan.get('add_disabled', [])),
                         *[sorted(row['.id'] for row in plan.get(action, []))
                           for action in ('enable', 'disable', 'remove')],

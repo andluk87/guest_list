@@ -14,6 +14,8 @@ SERVICES = {
     'lookup': 'Проверка абонента',
     'routers': 'Просмотр и диагностика MikroTik',
     'router_write': 'Настройка MikroTik',
+    'api_profiles': 'Учётные записи API MikroTik',
+    'sources': 'Источники и разбор ACL',
     'blocks': 'Список блокировок и CSV',
     'differences': 'Расхождения',
     'history': 'История операций',

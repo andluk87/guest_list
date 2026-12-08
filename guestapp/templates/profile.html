@@ -1,0 +1,14 @@
+{% extends 'base.html' %}
+{% block title %}Профиль API{% endblock %}
+{% block content %}
+<section class="panel narrow">
+  <h1>{{ 'Настройки профиля API' if profile and profile.id else 'Новый профиль API' }}</h1>
+  {% if error %}<p role="alert" class="error">{{ error }}</p>{% endif %}
+  <form method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+    <label>Название<input name="name" value="{{ profile.name if profile else '' }}" required></label>
+    <label>Логин API<input name="username" value="{{ profile.username if profile else '' }}" required autocomplete="off"></label>
+    <label>Пароль API<input name="password" type="password" autocomplete="new-password"{% if profile and profile.id %} placeholder="Оставьте пустым, чтобы сохранить"{% else %} required{% endif %}></label>
+    <div class="actions"><a href="{{ url_for('profiles') }}">Назад</a><button>Сохранить</button></div>
+  </form>
+</section>
+{% endblock %}

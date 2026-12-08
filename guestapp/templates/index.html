@@ -22,6 +22,7 @@
       {% for router in routers if router.active %}<option value="{{ router.id }}"{% if router.id|string == scope %} selected{% endif %}>{{ router.name }} · {{ router.host }}</option>{% endfor %}
     </select></label>
     {% endif %}
+    {% if sources|length > 1 %}<label>Источник для проверки только ACL<select name="source_id">{% for source in sources %}<option value="{{ source.id }}"{% if source.id == selected_source %} selected{% endif %}>{{ source.name }}</option>{% endfor %}</select></label>{% endif %}
     <button>Проверить</button>
   </form>
   <small>{{ 'Для PPP-логина выберите MikroTik: IP определяется по активным сессиям.' if can('routers') else 'Проверка IPv4 по источнику ACL.' }}</small>

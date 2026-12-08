@@ -1,0 +1,12 @@
+{% extends 'base.html' %}
+{% block title %}Учётные записи API{% endblock %}
+{% block content %}
+<section class="panel">
+  <div class="bar"><h1>Учётные записи API</h1><a class="button" href="{{ url_for('profile_edit') }}">Добавить профиль</a></div>
+  <p>Выберите готовый профиль в карточке MikroTik или при добавлении пачки. Изменение профиля применяется ко всем привязанным устройствам.</p>
+  <div class="table"><table><thead><tr><th>Название профиля</th><th>Логин API</th><th></th></tr></thead><tbody>
+  {% for profile in profiles %}<tr><td>{{ profile.name }}</td><td>{{ profile.username }}</td><td><a href="{{ url_for('profile_edit',profile_id=profile.id) }}">Настроить</a></td></tr>
+  {% else %}<tr><td colspan="3" class="muted">Сохранённых профилей пока нет.</td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+{% endblock %}

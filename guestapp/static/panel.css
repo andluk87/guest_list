@@ -83,7 +83,7 @@ p { margin: 8px 0 12px }
 .fields > button { margin-bottom: 8px }
 form { margin: 0 }
 label { display: block; font-weight: 600; margin-bottom: 8px }
-input:not([type=checkbox]), select { display: block; width: 100%; margin-top: 5px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--inset); color: var(--ink); font: inherit }
+input:not([type=checkbox]), select, textarea { display: block; width: 100%; margin-top: 5px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--inset); color: var(--ink); font: inherit }
 button, .button { display: inline-flex; align-items: center; justify-content: center; padding: 9px 13px; border: 1px solid transparent; border-radius: 7px; background: var(--accent); color: var(--accent-text); text-decoration: none; font: inherit; font-weight: 650; cursor: pointer }
 button:disabled { opacity: .55; cursor: default }
 .quiet { color: var(--ink); background: var(--inset); border-color: var(--line) }
@@ -120,3 +120,6 @@ fieldset { border: 1px solid var(--line); border-radius: var(--radius); margin: 
   .appearance label { margin: 0 }
   main { padding-block: 19px }
 }
+
+[hidden] { display: none !important }
+textarea { resize: vertical }

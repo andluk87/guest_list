@@ -47,6 +47,15 @@ def public_issues(plan):
                                  and (ip := sync.exact_ip(row.get('address', '')))})}
 
 
+class SourceBatch(set):
+    def __init__(self, by_source):
+        super().__init__(ip for values in by_source.values() for ip in values)
+        self.by_source = by_source
+
+    def for_router(self, router):
+        return self.by_source[router['source_id'] or 0]
+
+
 class Operations:
     def __init__(self, database, fetch_acl, get_routers, open_router, config):
         self.database = database
@@ -73,6 +82,10 @@ class Operations:
                 CREATE TABLE IF NOT EXISTS acl_state (
                     ip TEXT PRIMARY KEY, present INTEGER NOT NULL, first_seen TEXT NOT NULL,
                     changed TEXT NOT NULL, reason TEXT);
+                CREATE TABLE IF NOT EXISTS source_acl_state (
+                    source_id INTEGER NOT NULL, ip TEXT NOT NULL, present INTEGER NOT NULL,
+                    first_seen TEXT NOT NULL, changed TEXT NOT NULL, reason TEXT,
+                    PRIMARY KEY (source_id, ip));
                 CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
             """)
             if 'reason' not in {row['name'] for row in db.execute('PRAGMA table_info(acl_state)')}:
@@ -139,14 +152,49 @@ class Operations:
         self.put_metadata('acl_checked', stamp)
         self.put_metadata('acl_error', None)
 
-    def fresh_acl(self):
+    def fresh_acl(self, source_id=0):
+        suffix = f':{source_id}' if source_id else ''
         try:
-            acl = self.fetch_acl()
+            acl = self.fetch_acl(source_id) if source_id else self.fetch_acl()
         except Exception as error:
-            self.put_metadata('acl_error', str(error) or type(error).__name__)
+            self.put_metadata('acl_error' + suffix, str(error) or type(error).__name__)
             raise
-        self.remember_acl(acl)
+        if not source_id:
+            self.remember_acl(acl)
+        else:
+            stamp = now()
+            reasons = getattr(acl, 'reasons', {})
+            with closing(self.database()) as db, db:
+                current = {row[0] for row in db.execute(
+                    'SELECT ip FROM source_acl_state WHERE source_id=? AND present=1', (source_id,))}
+                db.executemany('UPDATE source_acl_state SET present=0,changed=? WHERE source_id=? AND ip=?',
+                               ((stamp, source_id, ip) for ip in current - acl))
+                db.executemany("""
+                    INSERT INTO source_acl_state VALUES (?,?,1,?,?,?)
+                    ON CONFLICT(source_id,ip) DO UPDATE SET present=1,changed=excluded.changed,
+                    reason=excluded.reason WHERE present=0 OR reason IS NOT excluded.reason
+                """, ((source_id, ip, stamp, stamp, reasons.get(ip)) for ip in acl))
+            self.put_metadata('acl_checked' + suffix, stamp)
+            self.put_metadata('acl_error' + suffix, None)
         return acl
+
+    def collect_sources(self, routers):
+        sources = {}
+        errors = {}
+        for source_id in sorted({router['source_id'] or 0 for router in routers} or {0}):
+            try:
+                sources[source_id] = self.fresh_acl(source_id)
+            except Exception as error:
+                errors[source_id] = str(error) or type(error).__name__
+        if not sources:
+            raise ValueError('; '.join(errors.values()))
+        issues = [{'router_id': row['id'], 'name': row['name'], 'stage': 'Получение ACL',
+                   'error': errors[row['source_id'] or 0]} for row in routers if (row['source_id'] or 0) in errors]
+        return SourceBatch(sources), issues
+
+    def plan_digest(self, acl, plans, warnings, settings):
+        source_data = {key: sorted(value) for key, value in acl.by_source.items()}
+        return sync.fingerprint(acl, plans, warnings, {**settings, 'sources': source_data})
 
     def remember_router(self, router, body):
         with closing(self.database()) as db, db:
@@ -190,18 +238,25 @@ class Operations:
 
     def make_preview(self, ids=None, automatic=False, progress=None):
         settings = self.settings()
-        acl = self.fresh_acl()
-        if progress is not None:
-            progress.update(stage='Сравнение списков', size=len(acl))
         routers = [router for router in self.get_routers() if router['active']
                    and (ids is None or router['id'] in ids)
                    and (not automatic or router['auto_sync'])]
+        acl, errors = self.collect_sources(routers)
+        if progress is not None:
+            progress.update(stage='Сравнение списков', size=len(acl))
+        ready = [row for row in routers if (row['source_id'] or 0) in acl.by_source]
         with ThreadPoolExecutor(max_workers=settings['parallel']) as pool:
-            reads = list(pool.map(lambda row: self.read_plan(row, settings, acl), routers))
+            reads = list(pool.map(lambda row: self.read_plan(row, settings, acl.for_router(row)), ready))
         plans = [plan for plan, _ in reads if plan is not None]
-        errors = [error for _, error in reads if error is not None]
-        warnings = sync.warnings_for(acl, plans, settings, self.metadata('successful_acl_size', None))
-        digest = sync.fingerprint(acl, plans, warnings, settings)
+        errors.extend(error for _, error in reads if error is not None)
+        warnings = sync.warnings_for(acl, plans, settings, None)
+        for source_id, addresses in acl.by_source.items():
+            suffix = f':{source_id}' if source_id else ''
+            previous = self.metadata('successful_acl_size' + suffix)
+            specific = sync.warnings_for(addresses, [], settings, previous)
+            warnings.extend(f'Источник {source_id or "по умолчанию"}: {item}' for item in specific
+                            if not (item == 'Получен пустой ACL' and not acl))
+        digest = self.plan_digest(acl, plans, warnings, settings)
         return acl, routers, plans, errors, warnings, digest, settings
 
     def update_router(self, router, plan, acl, settings, operation_id, restore=False):
@@ -222,8 +277,8 @@ class Operations:
                     db.execute('INSERT INTO snapshots VALUES (?,?,?,?)',
                                (operation_id, router['id'], now(), json.dumps(
                                    {'host': router['host'], 'port': router['port'],
-                                    'list_name': router['list_name'],
-                                    'entries': [row for row in plan['entries'] if sync.managed(row)]})))
+                                    'list_name': router['list_name'], 'source_id': router['source_id'] or 0,
+                                    'distribution': router['distribution'], 'entries': [row for row in plan['entries'] if sync.managed(row)]})))
                 sync.apply_plan(api, router, plan, result,
                                 lambda stage: self.progress.update(stage=stage))
         except Exception as error:
@@ -288,7 +343,8 @@ class Operations:
             for plan in plans:
                 self.progress.update(stage='Синхронизация', router=plan['name'],
                                      unchanged=max(0, len(plan['entries']) - len(plan['remove']) - len(plan['enable'])))
-                summary = self.update_router(routers_by_id[plan['router_id']], plan, acl, settings,
+                summary = self.update_router(routers_by_id[plan['router_id']], plan,
+                                             acl.for_router(routers_by_id[plan['router_id']]), settings,
                                              operation, restore_id is not None)
                 result['results'].append(summary)
                 with closing(self.database()) as db, db:
@@ -309,7 +365,9 @@ class Operations:
                 'Частично выполнено' if ok or any(row.get('added') or row.get('removed') for row in result['results'])
                 else 'Ошибка')
             if result['stage'] == 'Успешно' and restore_id is None:
-                self.put_metadata('successful_acl_size', len(acl))
+                for source_id, values in acl.by_source.items():
+                    suffix = f':{source_id}' if source_id else ''
+                    self.put_metadata('successful_acl_size' + suffix, len(values))
                 self.put_metadata('last_success', now())
         except Exception as error:
             result['error'] = str(error) or type(error).__name__
@@ -327,27 +385,31 @@ class Operations:
 
     def restore_preview(self, operation):
         settings = self.settings()
-        acl = self.fresh_acl()
         with closing(self.database()) as db:
             rows = db.execute('SELECT router_id,body FROM snapshots WHERE operation_id=?',
                               (operation,)).fetchall()
         saved = {row['router_id']: json.loads(row['body']) for row in rows}
         routers = [row for row in self.get_routers() if row['id'] in saved and row['active']]
-        plans, errors = [], []
+        acl, errors = self.collect_sources(routers)
+        plans = []
         for router in routers:
-            plan, error = self.read_plan(router, settings, acl)
+            if (router['source_id'] or 0) not in acl.by_source:
+                continue
+            plan, error = self.read_plan(router, settings, acl.for_router(router))
             if error:
                 errors.append(error)
             else:
                 snapshot = saved[router['id']]
                 identity = ('host', 'port', 'list_name')
-                if any(snapshot[key] != router[key] for key in identity):
+                if (any(snapshot[key] != router[key] for key in identity)
+                        or snapshot.get('source_id', 0) != (router['source_id'] or 0)
+                        or snapshot.get('distribution', 'ppp') != router['distribution']):
                     errors.append({'name': router['name'], 'router_id': router['id'],
-                                   'error': 'Адрес, порт или имя списка изменились со времени снимка'})
+                                   'error': 'Настройки назначения изменились со времени снимка'})
                     continue
                 plans.append(sync.restore_plan(plan, snapshot['entries']))
         warnings = ['Восстановление управляемых записей из снимка']
-        return acl, routers, plans, errors, warnings, sync.fingerprint(acl, plans, warnings, settings), settings
+        return acl, routers, plans, errors, warnings, self.plan_digest(acl, plans, warnings, settings), settings
 
     def prune(self):
         values = self.settings()

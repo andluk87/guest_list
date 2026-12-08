@@ -1,0 +1,37 @@
+{% extends 'base.html' %}
+{% block title %}Настройки источника ACL{% endblock %}
+{% block content %}
+{% set parser = source.parser if source else defaults %}
+<section class="panel narrow">
+  <h1>{{ 'Настройки источника' if source and source.id is not none else 'Новый источник' }}</h1>
+  {% if error %}<p role="alert" class="error">{{ error }}</p>{% endif %}
+  <form method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+    <label>Название<input name="name" value="{{ source.name if source else '' }}" required></label>
+    <label>URL источника<input type="url" name="url" value="{{ source.url if source else '' }}" placeholder="https://example.net/addresses" required></label>
+    <label>HTTP-прокси<input type="url" name="proxy" value="{{ source.proxy if source else '' }}" placeholder="http://proxy.example.net:8080"></label>
+    <fieldset><legend>Как разобрать ответ</legend>
+      <label>Формат<select name="format" id="source-format">{% for value,label in formats.items() %}
+      <option value="{{ value }}"{% if parser.format == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+      <label data-source-for="json">Путь к JSON-массиву<input name="path" value="{{ parser.path }}" placeholder="data.items для вложенного массива"></label>
+      <label data-source-for="json csv">Поле или колонка IPv4<input name="ip_field" value="{{ parser.ip_field }}" placeholder="ip"></label>
+      <label data-source-for="json csv">Поле или колонка причины<input name="reason_field" value="{{ parser.reason_field }}" placeholder="reason"></label>
+      <label data-source-for="csv">Разделитель CSV<select name="delimiter">{% for symbol,label in [(',','Запятая'),(';','Точка с запятой'),('|','Вертикальная черта')] %}
+      <option value="{{ symbol }}"{% if parser.delimiter == symbol %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+      <small>Для простого JSON-массива строк оставьте путь пустым. CSV должен содержать заголовки.</small>
+    </fieldset>
+    <div class="actions"><a href="{{ url_for('sources') }}">Назад</a><div class="actions">
+      <button class="quiet" name="action" value="test">Проверить разбор</button><button name="action" value="save">Сохранить</button>
+    </div></div>
+  </form>
+  {% if count is defined %}<hr><h2>Проверка источника</h2><p>Получено уникальных IPv4: {{ count }}.</p><p><code>{{ sample|join(', ') or 'Список пуст' }}</code></p>{% endif %}
+</section>
+<script>
+  const format = document.querySelector('#source-format');
+  const sections = document.querySelectorAll('[data-source-for]');
+  const updateFormat = () => sections.forEach(section => {
+    section.hidden = !section.dataset.sourceFor.split(' ').includes(format.value);
+  });
+  format.addEventListener('change', updateFormat);
+  updateFormat();
+</script>
+{% endblock %}

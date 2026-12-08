@@ -10,18 +10,8 @@
     <label>Название<input name="name" value="{{ router.name if router else '' }}" required></label>
     <div class="fields">
       <label>IP или DNS-имя<input name="host" value="{{ router.host if router else '' }}" required></label>
-      <label>Порт API<input type="number" name="port" min="1" max="65535" value="{{ router.port if router else 8728 }}" required></label>
     </div>
-    <label>Версия RouterOS<select name="version">{% for version in [5,6,7] %}
-      <option value="{{ version }}"{% if (router.version|int if router else 7) == version %} selected{% endif %}>RouterOS {{ version }}</option>
-    {% endfor %}</select></label>
-    <label><input name="tls" type="checkbox"{% if router and router.tls %} checked{% endif %}> API с TLS</label>
-    <label>Название Address List<input name="list_name" value="{{ router.list_name if router else 'guest_list' }}" required></label>
-    <label>Таймаут подключения, с<input type="number" name="connect_timeout" min="1" max="120" value="{{ (router.connect_timeout or '') if router else '' }}" placeholder="Из настроек приложения"></label>
-    <label><input name="active" type="checkbox"{% if not router or router.active %} checked{% endif %}> Активен</label>
-    <label><input name="auto_sync" type="checkbox"{% if not router or router.auto_sync %} checked{% endif %}> Разрешить автоматическую синхронизацию</label>
-    <label>Логин API<input name="username" value="{{ router.username if router else '' }}" required></label>
-    <label>Пароль API<input name="password" type="password" autocomplete="new-password"{% if is_edit %} placeholder="Оставьте пустым, чтобы сохранить пароль"{% else %} required{% endif %}></label>
+    {% include 'router_options.html' %}
     <div class="actions"><a href="{{ url_for('routers') }}">Назад</a><button>Сохранить</button></div>
   </form>
   {% if router and router.id %}

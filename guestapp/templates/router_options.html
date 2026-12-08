@@ -1,0 +1,47 @@
+<div class="fields">
+  <label>Порт API<input type="number" name="port" min="1" max="65535" value="{{ router.port if router else 8728 }}" required></label>
+  <label>Версия RouterOS<select name="version">{% for version in [5,6,7] %}
+    <option value="{{ version }}"{% if (router.version|int if router else 7) == version %} selected{% endif %}>RouterOS {{ version }}</option>
+  {% endfor %}</select></label>
+  <label>Таймаут подключения, с<input type="number" name="connect_timeout" min="1" max="120" value="{{ (router.connect_timeout or '') if router else '' }}" placeholder="Из настроек приложения"></label>
+</div>
+<label><input name="tls" type="checkbox"{% if router and router.tls %} checked{% endif %}> API с TLS</label>
+<fieldset>
+  <legend>Учётные данные API</legend>
+  {% if profiles %}
+  <label>Профиль API<select name="profile_id" data-api-profile><option value="">Индивидуальные логин и пароль</option>
+  {% for profile in profiles %}<option value="{{ profile.id }}"{% if router and router.profile_id|int == profile.id %} selected{% endif %}>{{ profile.name }} · {{ profile.username }}</option>{% endfor %}
+  </select></label>
+  {% endif %}
+  <div class="fields" data-api-individual>
+    <label>Логин API<input name="username" value="{{ router.username if router else '' }}" autocomplete="off"></label>
+    <label>Пароль API<input name="password" type="password" autocomplete="new-password"{% if is_edit %} placeholder="Пустое поле сохраняет прежний пароль"{% endif %}></label>
+  </div>
+</fieldset>
+<fieldset>
+  <legend>Источник и назначение</legend>
+  <label>Источник адресов<select name="source_id">{% for source in sources %}
+    <option value="{{ source.id }}"{% if router and router.source_id|int == source.id %} selected{% endif %}>{{ source.name }}</option>
+  {% endfor %}</select></label>
+  <div class="fields">
+    <label>Address List на MikroTik<input name="list_name" value="{{ router.list_name if router else 'guest_list' }}" required></label>
+    <label>Какие IP добавлять<select name="distribution">{% for mode,label in modes.items() %}
+      <option value="{{ mode }}"{% if router and router.distribution == mode %} selected{% endif %}>{{ label }}</option>
+    {% endfor %}</select></label>
+  </div>
+  <small>Управляемые записи помечаются комментарием <code>b_l_2026</code>.</small>
+</fieldset>
+<label><input name="active" type="checkbox"{% if not router or router.active %} checked{% endif %}> Активен</label>
+<label><input name="auto_sync" type="checkbox"{% if not router or router.auto_sync %} checked{% endif %}> Разрешить автоматическую синхронизацию</label>
+<script>
+  const profileSelect = document.querySelector('[data-api-profile]');
+  const fields = document.querySelector('[data-api-individual]');
+  if (profileSelect) {
+    const update = () => {
+      fields.hidden = Boolean(profileSelect.value);
+      fields.querySelectorAll('input').forEach(input => input.disabled = fields.hidden);
+    };
+    profileSelect.addEventListener('change', update);
+    update();
+  }
+</script>
