@@ -1,0 +1,20 @@
+{% extends 'base.html' %}
+{% block content %}
+<section class="panel"><h1>Операция {{ record.id }} · {{ record.mode }}</h1>
+<p>{{ record.started|localtime }} · {{ record.actor }}{% if record.body.confirmation %} · План подтверждён{% endif %}</p>
+<p>{{ record.body.stage|default('Выполняется' if not record.finished else 'Записано') }}</p>
+{% if record.body.error %}<p class="error">{{ record.body.error }}</p>{% endif %}
+{% for warning in record.body.warnings %}<p class="error">{{ warning }}</p>{% endfor %}
+{% for row in record.body.results %}
+<h2>{{ row.name }}</h2><p>{{ row.stage }} · {{ 'Проверено' if row.verified else 'Результат не подтверждён' }}</p>
+{% if row.error %}<p class="error">{{ row.error }}</p>{% endif %}
+{% if row.verification_error %}<p class="error">{{ row.verification_error }}</p>{% endif %}
+{% if row.pending %}<p>Команда без подтверждения: {{ row.pending }}</p>{% endif %}
+<p>Добавлены / включены: {{ row.added|default([])|join(', ') or '—' }}<br>
+Удалены: {{ row.removed|default([])|join(', ') or '—' }}
+{% if row.disabled %}<br>Отключены: {{ row.disabled|join(', ') }}{% endif %}</p>
+{% endfor %}
+{% if snapshots and record.finished %}<a class="button" href="{{ url_for('preview',restore_id=record.id) }}">Предпросмотр восстановления</a>{% endif %}
+{% if not record.finished %}<p><a href="{{ url_for('history_detail',operation_id=record.id) }}">Обновить</a></p>{% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,16 @@
+{% extends 'base.html' %}
+{% block content %}
+<section class="panel"><h1>Расхождения</h1>
+{% if acl_error %}<p class="error">ACL недоступен. Ниже последний известный снимок.</p>{% endif %}
+{% for router in routers if router.active %}{% set info = observations.get(router.id, {}) %}
+<h2>{{ router.name }}</h2>
+{% if info.issues is not defined or info.error %}<p class="error">Неизвестно{% if info.error %} · {{ info.error }}{% endif %}</p>{% else %}
+<p class="muted">{{ info.checked|localtime }}</p>
+{% if info.issues %}
+<div class="table"><table><thead><tr><th>IPv4</th><th>ACL</th><th>Address List</th><th>Расхождение</th><th>Действие</th></tr></thead><tbody>
+{% for issue in info.issues %}<tr><td>{{ issue.ip }}</td><td>{{ 'Есть' if issue.acl else 'Нет' }}</td><td>{{ 'Есть' if issue.live else 'Нет' }}</td><td>{{ issue.kind }}</td><td>{{ issue.action }}</td></tr>{% endfor %}
+</tbody></table></div>
+{% else %}<p class="ok">Расхождений нет.</p>{% endif %}{% endif %}
+{% else %}<p class="muted">Нет активных маршрутизаторов.</p>{% endfor %}
+</section>
+{% endblock %}

@@ -8,6 +8,7 @@
     *{box-sizing:border-box}body{margin:0;background:#f2f5f8;color:#14253b;font:16px/1.5 system-ui,sans-serif}
     header{background:#112941;color:#fff}header>div,main{max-width:1080px;margin:auto;padding:20px 24px}
     header>div,.bar,.actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+    nav{display:flex;flex-wrap:wrap;gap:12px}nav a{color:white}dl dd{overflow-wrap:anywhere;margin-bottom:8px}
     main{padding-block:32px}.panel{background:white;border:1px solid #dce5ee;border-radius:12px;padding:22px;margin-bottom:20px}
     .narrow{max-width:560px;margin-inline:auto}h1,h2{line-height:1.15;margin:0 0 16px}h1{font-size:28px}h2{font-size:20px}
     form{margin:0}.fields{display:flex;align-items:end;gap:12px;flex-wrap:wrap}.fields label{flex:1 1 200px}
@@ -20,6 +21,7 @@
 </head>
 <body>
   <header><div><strong>MikroTik / Guest List</strong>{% if session.admin %}
+    <nav aria-label="Разделы">{% for endpoint,label in [('index','Главная'),('routers','Маршрутизаторы'),('blocks','Список блокировок'),('differences','Расхождения'),('history','История'),('settings','Настройки')] %}<a href="{{ url_for(endpoint) }}">{{ label }}</a>{% endfor %}</nav>
     <form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf" value="{{ session.csrf }}"><button class="quiet">Выйти</button></form>
   {% endif %}</div></header>
   <main>{% block content %}{% endblock %}</main>

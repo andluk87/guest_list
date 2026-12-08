@@ -1,0 +1,15 @@
+{% extends 'base.html' %}
+{% block content %}
+<section class="panel"><h1>Настройки</h1>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+<form method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<div class="fields">
+{% for name,label in labels.items() %}<label>{{ label }}
+{% if name in limits %}<input name="{{ name }}" type="number" min="{{ limits[name][0] }}" max="{{ limits[name][1] }}" value="{{ values[name] }}" required>{% else %}<input name="{{ name }}" value="{{ values[name] }}" required>{% endif %}
+</label>{% endfor %}
+</div>
+<p>Пустой ACL и превышение порогов требуют подтверждения плана.</p>
+<p>Telegram: {{ 'настроен' if telegram else 'не настроен' }}. Параметры передаются через TELEGRAM_TOKEN и TELEGRAM_CHAT_ID.</p>
+<button>Сохранить</button></form>
+</section>
+{% endblock %}

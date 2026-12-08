@@ -1,0 +1,32 @@
+{% extends 'base.html' %}
+{% block content %}
+<section class="panel">
+<h1>{{ 'Предпросмотр восстановления' if restore_id else 'Предпросмотр синхронизации' }}</h1>
+{% if total is defined %}<p>Адресов в ACL: {{ total }}</p>{% endif %}
+{% for warning in warnings %}<p class="error">{{ warning }}</p>{% endfor %}
+{% for error in errors %}<p class="error">{{ error.name }} {{ error.error }}</p>{% endfor %}
+{% for plan in plans %}
+<h2>{{ plan.name }} · {{ plan.list_name }}</h2>
+<p>Записей сейчас {{ plan.entries|length }}, после применения {{ plan.expected_count }}.</p>
+<dl>
+<dt>Добавить ({{ plan.add|length }})</dt><dd>{{ plan.add|join(', ') or '—' }}</dd>
+<dt>Включить ({{ plan.enable|length }})</dt><dd>{{ plan.enable|map(attribute='address')|join(', ') or '—' }}</dd>
+{% if plan.disable %}<dt>Отключить</dt><dd>{{ plan.disable|map(attribute='address')|join(', ') }}</dd>{% endif %}
+<dt>Удалить ({{ plan.remove|length }})</dt><dd>{{ plan.remove|map(attribute='address')|join(', ') or '—' }}</dd>
+</dl>
+{% endfor %}
+<div class="actions">
+<a href="{{ url_for('index') }}">Отменить</a>
+<a href="{{ url_for('preview', router_id=router_id, restore_id=restore_id) }}">Обновить план</a>
+{% if plans %}
+<form method="post" action="{{ url_for('sync') }}">
+<input type="hidden" name="csrf" value="{{ session.csrf }}">
+<input type="hidden" name="confirmation" value="{{ digest }}">
+{% if router_id %}<input type="hidden" name="router_id" value="{{ router_id }}">{% endif %}
+{% if restore_id %}<input type="hidden" name="restore_id" value="{{ restore_id }}">{% endif %}
+{% if warnings %}<label><input type="checkbox" required> Подтверждаю показанные изменения</label>{% endif %}
+<button>{{ 'Подтвердить и восстановить' if restore_id else 'Выполнить синхронизацию' }}</button>
+</form>
+{% endif %}
+</div></section>
+{% endblock %}

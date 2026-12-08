@@ -1,0 +1,16 @@
+{% extends 'base.html' %}
+{% block content %}
+<section class="panel"><h1>Список блокировок</h1>
+{% if acl_error %}<p class="error">ACL недоступен. Отображается последний полученный снимок.</p>{% endif %}
+<form class="fields"><label>IP или PPP-логин<input name="q" value="{{ request.args.get('q','') }}"></label>
+<label>Маршрутизатор<select name="router_id"><option value="">Все</option>{% for router in routers %}<option value="{{ router.id }}"{% if request.args.get('router_id') == router.id|string %} selected{% endif %}>{{ router.name }}</option>{% endfor %}</select></label>
+<label>Статус<select name="state"><option value="">Все</option>{% for state in ['Есть в guest_list','Ожидает синхронизации','Неизвестно'] %}<option{% if request.args.get('state') == state %} selected{% endif %}>{{ state }}</option>{% endfor %}</select></label>
+<label>Сортировка<select name="sort">{% for value,label in [('ip','IPv4'),('changed','Последнее изменение'),('first_seen','Первое обнаружение')] %}<option value="{{ value }}"{% if request.args.get('sort') == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+<button>Найти</button><button name="format" value="csv" class="quiet">Экспорт CSV</button></form>
+<p class="muted">Найдено: {{ total }}</p>
+<div class="table"><table><thead><tr><th>IPv4</th><th>PPP-логин</th><th>ACL</th><th>Причина</th><th>На MikroTik</th><th>Статус</th><th>Первое обнаружение</th><th>Изменение ACL</th></tr></thead><tbody>
+{% for row in rows %}<tr><td>{{ row.ip }}</td><td>{{ row.logins or '—' }}</td><td>Есть</td><td>{{ row.reason or '—' }}</td><td>{{ row.routers or '—' }}</td><td>{{ row.state }}</td><td>{{ row.first_seen|localtime }}</td><td>{{ row.changed|localtime }}</td></tr>{% endfor %}
+</tbody></table></div>
+<p>{% for number,label in [(page-1,'Назад'),(page+1,'Далее')] %}{% if number >= 1 and (number-1)*50 < total %}<a href="{{ url_for('blocks', page=number, q=request.args.get('q'), state=request.args.get('state'), router_id=request.args.get('router_id'), sort=request.args.get('sort')) }}">{{ label }}</a> {% endif %}{% endfor %}</p>
+</section>
+{% endblock %}

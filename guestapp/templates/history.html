@@ -1,0 +1,8 @@
+{% extends 'base.html' %}
+{% block content %}
+<section class="panel"><h1>История синхронизаций</h1>
+<form class="fields"><label>Поиск изменений по IPv4<input name="ip" value="{{ ip }}"></label><button>Найти</button></form>
+<div class="table"><table><thead><tr><th>Запуск</th><th>Тип и инициатор</th><th>ACL</th><th>Маршрутизаторы</th><th>Добавлено / удалено / ошибки</th><th>Итог</th><th>Время, с</th></tr></thead><tbody>
+{% for row in records %}<tr><td><a href="{{ url_for('history_detail',operation_id=row.id) }}">{{ row.started|localtime }}</a></td><td>{{ row.mode }} · {{ row.actor }}</td><td>{{ row.body.size|default('—') }}</td><td>{{ row.body.results|default([])|map(attribute='name')|join(', ') or '—' }}</td><td>{% set result = namespace(add=0, remove=0, errors=0) %}{% for entry in row.body.results|default([]) %}{% set result.add = result.add + (entry.added|default([])|length) %}{% set result.remove = result.remove + (entry.removed|default([])|length) %}{% if entry.error or entry.verification_error %}{% set result.errors = result.errors + 1 %}{% endif %}{% endfor %}{{ result.add }} / {{ result.remove }} / {{ result.errors + (1 if row.body.error and not row.body.results else 0) }}</td><td>{{ row.body.stage|default('Выполняется' if not row.finished else 'Записано') }}</td><td>{{ row.body.duration|default('—') }}</td></tr>{% endfor %}
+</tbody></table></div></section>
+{% endblock %}

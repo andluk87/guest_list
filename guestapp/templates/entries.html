@@ -1,0 +1,11 @@
+{% extends 'base.html' %}
+{% block content %}
+<section class="panel"><h1>{{ router.name }} · {{ router.list_name }}</h1>
+{% if error %}<p class="error">{{ router.host }}:{{ router.port }} · {{ error }}</p>
+{% else %}<p class="ok">API доступен{% if version %} · RouterOS {{ version[0].version }}{% endif %}</p>
+<div class="table"><table><thead><tr><th>Адрес</th><th>Комментарий</th><th>Состояние</th></tr></thead><tbody>
+{% for row in entries %}<tr><td>{{ row.address }}</td><td>{{ row.comment }}</td><td>{{ 'Отключена' if row.disabled == 'true' else 'Активна' }}{% if row.dynamic == 'true' %} · динамическая{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>{% endif %}
+<p><a href="{{ url_for('routers') }}">К маршрутизаторам</a></p>
+</section>
+{% endblock %}

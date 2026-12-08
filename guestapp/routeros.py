@@ -110,7 +110,8 @@ class RouterOS:
 @contextmanager
 def connect(router, password):
     host, port = router['host'], router['port']
-    with socket.create_connection((host, port), timeout=8) as tcp:
+    with socket.create_connection((host, port), timeout=router.get('connect_timeout', 5)) as tcp:
+        tcp.settimeout(router.get('api_timeout', 10))
         if router['tls']:
             with ssl.create_default_context().wrap_socket(tcp, server_hostname=host) as connection:
                 api = RouterOS(connection)
