@@ -78,3 +78,42 @@ class AnalyticsTest(unittest.TestCase):
         self.assertIn('Доступность MikroTik', html)
         self.assertNotIn('Результаты синхронизаций', html)
         self.assertNotIn('Оборот IPv4 по дням', html)
+
+    def test_dashboard_cards_open_matching_records(self):
+        stamp = '2026-12-09T12:00:00+00:00'
+        history = self.ops.acl_history
+        history.snapshot(0, {'192.0.2.10'}, stamp)
+        history.snapshot(0, set(), '2026-12-09T12:01:00+00:00')
+        history.snapshot(0, None, '2026-12-09T12:02:00+00:00', 'ACL timeout')
+        history.snapshot(1, {'192.0.2.20'}, stamp)
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute('INSERT INTO operations (started,finished,mode,actor,body) VALUES (?,?,?,?,?)',
+                       (stamp, stamp, 'Вручную', 'admin', '{"stage":"Успешно"}'))
+        with patch('guestapp.web.datetime', wraps=datetime) as clock:
+            clock.now.return_value = self.instant
+            dashboard = self.client.get('/analytics?days=7&source_id=0').get_data(as_text=True)
+            for detail in ('added', 'removed', 'checks', 'operations'):
+                self.assertIn(f'/analytics/{detail}?days=7&amp;source_id=0', dashboard)
+            for detail in ('added', 'removed'):
+                response = self.client.get(f'/analytics/{detail}?days=7&source_id=0')
+                self.assertEqual(response.status_code, 200)
+                page = response.get_data(as_text=True)
+                self.assertIn('192.0.2.10', page)
+                self.assertNotIn('192.0.2.20', page)
+                self.assertIn('Всего: 1', page)
+            checks = self.client.get('/analytics/checks?days=7&source_id=0').get_data(as_text=True)
+            self.assertIn('ACL timeout', checks)
+            self.assertIn('Всего: 3', checks)
+            operations = self.client.get('/analytics/operations?days=7&source_id=0').get_data(as_text=True)
+            self.assertIn('/history/1', operations)
+            self.assertIn('Успешно', operations)
+
+        service = self.app.extensions['accounts']
+        service.save(None, 'reader', 'temporary-reader', ['routers'], True)
+        account = service.authenticate('reader', 'temporary-reader')
+        account = service.change_password(account, 'temporary-reader', 'permanent-reader')
+        client = self.app.test_client()
+        with client.session_transaction() as session:
+            session['session_id'] = service.open_session(account, None, self.app.permanent_session_lifetime)
+        for detail in ('added', 'removed', 'checks', 'operations'):
+            self.assertEqual(client.get('/analytics/' + detail).status_code, 403)

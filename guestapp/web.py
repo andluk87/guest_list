@@ -17,7 +17,7 @@ from urllib.request import ProxyHandler, build_opener
 from cryptography.fernet import Fernet
 from flask import Flask, Response, abort, g, redirect, render_template, request, session, url_for
 
-from .analytics import acl_activity, day_ranges, operations_activity
+from .analytics import acl_activity, activity_details, day_ranges, operations_activity
 from .accounts import Accounts, SERVICES, timestamp
 from .routeros import RouterError, connect
 from .operations import LABELS, LIMITS, Operations, now
@@ -373,8 +373,9 @@ def create_app(config=None):
     def index():
         return dashboard()
 
-    @app.get('/analytics')
-    def analytics():
+    @app.get('/analytics', defaults={'detail': None})
+    @app.get('/analytics/<detail>')
+    def analytics(detail):
         acl_visible, history_visible, routers_visible = (can(permission) for permission in ('sources', 'history', 'routers'))
         if not (acl_visible or history_visible or routers_visible):
             abort(403)
@@ -387,6 +388,21 @@ def create_app(config=None):
             abort(404)
         zone = ZoneInfo(operations.settings()['timezone'])
         ranges = list(day_ranges(datetime.now(timezone.utc), days, zone))
+        if detail is not None:
+            labels = {'added': 'Пришли в ACL', 'removed': 'Ушли из ACL',
+                      'checks': 'Проверки источников', 'operations': 'Синхронизации'}
+            if detail not in labels:
+                abort(404)
+            if (detail == 'operations' and not history_visible) or (detail != 'operations' and not acl_visible):
+                abort(403)
+            page = request.args.get('page', 1, type=int)
+            with closing(database()) as db:
+                rows, count, page, page_size = activity_details(
+                    db, detail, ranges[0][1], ranges[-1][2], source_id, page)
+            return render_template('analytics_detail.html', detail=detail, title=labels[detail],
+                                   rows=rows, count=count, page=page, page_size=page_size, days=days,
+                                   source_id=source_id, source_names={source['id']: source['name'] for source in sources},
+                                   first_day=ranges[0][0], last_day=ranges[-1][0], zone=zone)
         with closing(database()) as db:
             acl_stats = acl_activity(db, ranges, source_id) if acl_visible else None
             operation_stats = operations_activity(db, ranges) if history_visible else None

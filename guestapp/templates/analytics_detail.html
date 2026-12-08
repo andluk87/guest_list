@@ -1,0 +1,46 @@
+{% extends 'base.html' %}
+{% block title %}{{ title }} · Аналитика{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='analytics.css') }}">{% endblock %}
+{% block content %}
+<div class="analytics-page">
+  <header class="analytics-head">
+    <div><a href="{{ url_for('analytics',days=days,source_id=source_id) }}">← К аналитике</a><h1>{{ title }}</h1>
+      <p>{{ first_day.strftime('%d.%m.%Y') }}–{{ last_day.strftime('%d.%m.%Y') }} · {{ zone }}</p>
+      <p>{% if detail == 'operations' %}Все маршрутизаторы{% elif source_id is none %}Все источники ACL{% else %}{{ source_names[source_id] }}{% endif %}</p>
+    </div>
+  </header>
+  <section class="analytics-card">
+    <div class="analytics-card-head"><h2>Записи</h2><span class="badge">Всего: {{ count }}</span></div>
+    {% if rows %}
+    <div class="table"><table>
+      {% if detail == 'operations' %}
+      <thead><tr><th>Время запуска</th><th>Режим</th><th>Инициатор</th><th>Результат</th></tr></thead><tbody>
+      {% for row in rows %}
+      <tr><td><a href="{{ url_for('history_detail',operation_id=row.id) }}">{{ row.started|localtime }}</a></td><td>{{ row.mode }}</td><td>{{ row.actor }}</td><td>{{ row.status }}</td></tr>
+      {% endfor %}
+      {% elif detail == 'checks' %}
+      <thead><tr><th>Проверено</th><th>Источник</th><th>IPv4</th><th>Пришло / ушло</th><th>Результат</th></tr></thead><tbody>
+      {% for row in rows %}
+      <tr><td>{{ row.observed|localtime }}</td><td><a href="{{ url_for('source_history',source_id=row.source_id) }}">{{ source_names.get(row.source_id, row.source_id) }}</a></td>
+          <td>{{ row.total if row.total is not none else '—' }}</td>
+          <td>{% if row.error %}—{% else %}<span class="ok">+{{ row.added }}</span> / <span class="error">−{{ row.removed }}</span>{% endif %}</td>
+          <td>{% if row.error %}<span class="error">{{ row.error }}</span>{% else %}<span class="ok">Получен</span>{% endif %}</td></tr>
+      {% endfor %}
+      {% else %}
+      <thead><tr><th>Обнаружено</th><th>IPv4</th><th>Источник</th><th>Причина из ACL</th></tr></thead><tbody>
+      {% for row in rows %}
+      <tr><td>{{ row.observed|localtime }}</td><td><a href="{{ url_for('source_history',source_id=row.source_id,ip=row.ip) }}">{{ row.ip }}</a></td>
+          <td>{{ source_names.get(row.source_id, row.source_id) }}</td><td>{{ row.reason or '—' }}</td></tr>
+      {% endfor %}
+      {% endif %}
+      </tbody></table>
+    </div>
+    <p class="actions">
+      {% if page > 1 %}<a href="{{ url_for('analytics',detail=detail,days=days,source_id=source_id,page=page-1) }}">Назад</a>{% endif %}
+      <span class="muted">{{ (page-1)*page_size+1 }}–{{ [page*page_size,count]|min }} из {{ count }}</span>
+      {% if page*page_size < count %}<a href="{{ url_for('analytics',detail=detail,days=days,source_id=source_id,page=page+1) }}">Далее</a>{% endif %}
+    </p>
+    {% else %}<p class="muted">За выбранный период записей нет.</p>{% endif %}
+  </section>
+</div>
+{% endblock %}

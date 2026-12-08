@@ -5,11 +5,11 @@
   <script defer src="{{ url_for('static', filename='analytics.js') }}"></script>
 {% endblock %}
 {% macro number(value) -%}{{ '{:,}'.format(value)|replace(',', ' ') }}{%- endmacro %}
-{% macro indicator(tone, symbol, label, value, note) -%}
-<article class="analytics-indicator indicator-{{ tone }}">
-  <div class="indicator-title"><span class="indicator-symbol" aria-hidden="true">{{ symbol }}</span>{{ label }}</div>
+{% macro indicator(tone, symbol, label, value, note, href) -%}
+<a class="analytics-indicator indicator-{{ tone }}" href="{{ href }}">
+  <div class="indicator-title"><span class="indicator-symbol" aria-hidden="true">{{ symbol }}</span>{{ label }}<span class="indicator-arrow" aria-hidden="true"></span></div>
   <strong>{{ value }}</strong><small>{{ note }}</small>
-</article>
+</a>
 {%- endmacro %}
 {% block content %}
 <div class="analytics-page">
@@ -25,16 +25,16 @@
   </header>
   <div class="analytics-overview" aria-label="Сводка за период">
     {% if acl_stats %}
-      {{ indicator('mint', '+', 'Пришли в ACL', number(acl_stats.totals.added), 'События добавления IPv4') }}
-      {{ indicator('peach', '−', 'Ушли из ACL', number(acl_stats.totals.removed), 'События удаления IPv4') }}
-      {{ indicator('lilac', '≋', 'Проверки источников', number(acl_stats.totals.checks), 'С ошибкой: ' ~ number(acl_stats.totals.failed)) }}
+      {{ indicator('mint', '+', 'Пришли в ACL', number(acl_stats.totals.added), 'События добавления IPv4', url_for('analytics',detail='added',days=days,source_id=selected_source)) }}
+      {{ indicator('peach', '−', 'Ушли из ACL', number(acl_stats.totals.removed), 'События удаления IPv4', url_for('analytics',detail='removed',days=days,source_id=selected_source)) }}
+      {{ indicator('lilac', '≋', 'Проверки источников', number(acl_stats.totals.checks), 'С ошибкой: ' ~ number(acl_stats.totals.failed), url_for('analytics',detail='checks',days=days,source_id=selected_source)) }}
     {% endif %}
     {% if operation_stats and fleet %}
-      {{ indicator('blue', '↻', 'Синхронизации', number(operation_stats.total), 'MikroTik доступны: ' ~ fleet.available ~ ' из ' ~ (fleet.available + fleet.failed + fleet.unknown)) }}
+      {{ indicator('blue', '↻', 'Синхронизации', number(operation_stats.total), 'MikroTik доступны: ' ~ fleet.available ~ ' из ' ~ (fleet.available + fleet.failed + fleet.unknown), url_for('analytics',detail='operations',days=days,source_id=selected_source)) }}
     {% elif operation_stats %}
-      {{ indicator('blue', '↻', 'Синхронизации', number(operation_stats.total), 'За выбранный период') }}
+      {{ indicator('blue', '↻', 'Синхронизации', number(operation_stats.total), 'За выбранный период', url_for('analytics',detail='operations',days=days,source_id=selected_source)) }}
     {% elif fleet %}
-      {{ indicator('blue', '◉', 'MikroTik доступны', fleet.available ~ ' из ' ~ (fleet.available + fleet.failed + fleet.unknown), 'По последней проверке') }}
+      {{ indicator('blue', '◉', 'MikroTik доступны', fleet.available ~ ' из ' ~ (fleet.available + fleet.failed + fleet.unknown), 'По последней проверке', url_for('routers')) }}
     {% endif %}
   </div>
 

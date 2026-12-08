@@ -139,3 +139,6 @@ html:has(.analytics-page) body { background: var(--bg) }
 @media (max-width: 520px) {
   .analytics-card td, .analytics-card th { padding-inline: 5px; font-size: 12px; overflow-wrap: anywhere }
 }
+.analytics-page .analytics-indicator { color: var(--dash-ink); text-decoration: none; font-weight: inherit }
+.analytics-indicator:hover, .analytics-indicator:focus-visible { border-color: var(--dash-accent); box-shadow: 0 8px 20px #13254b18 }
+.indicator-arrow { margin-left: auto; width: 7px; height: 7px; rotate: -45deg; border-right: 1.5px solid var(--dash-muted); border-bottom: 1.5px solid var(--dash-muted); flex-shrink: 0 }

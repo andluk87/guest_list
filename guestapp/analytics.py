@@ -40,6 +40,11 @@ def acl_activity(db, ranges, source_id):
     return {'totals': totals, 'series': series, 'peak': peak}
 
 
+def operation_stage(finished, body):
+    stage = body.get('stage') if finished else 'Выполняется'
+    return stage if stage in STAGES else 'Ошибка'
+
+
 def operations_activity(db, ranges):
     stages = dict.fromkeys(STAGES, 0)
     series = {day: dict.fromkeys(STAGES, 0) for day, _, _ in ranges}
@@ -56,8 +61,7 @@ def operations_activity(db, ranges):
             range_index += 1
         day = starts[range_index][2]
         body = json.loads(raw)
-        stage = body.get('stage') if finished else 'Выполняется'
-        stage = stage if stage in stages else 'Ошибка'
+        stage = operation_stage(finished, body)
         stages[stage] += 1
         series[day][stage] += 1
         for result in body.get('results', []):
@@ -76,3 +80,33 @@ def operations_activity(db, ranges):
               for label, count in stages.items()]
     return {'total': total, 'stages': shares, 'totals': totals, 'daily': series,
             'affected': sorted(affected.values(), key=lambda row: (-row['count'], row['name']))[:10]}
+
+
+def activity_details(db, detail, start, stop, source_id, page):
+    values = [start, stop]
+    if detail == 'operations':
+        table = 'operations'
+        timestamp = 'started'
+        scope = ' AND mode IN (?,?,?)'
+        values.extend(OPERATION_MODES)
+    else:
+        table = 'acl_checks' if detail == 'checks' else 'acl_events'
+        timestamp = 'observed'
+        scope = ''
+        if detail in {'added', 'removed'}:
+            scope += ' AND action=?'
+            values.append(detail)
+        if source_id is not None:
+            scope += ' AND source_id=?'
+            values.append(source_id)
+    where = f'{timestamp}>=? AND {timestamp}<?' + scope
+    count = db.execute(f'SELECT COUNT(*) FROM {table} WHERE {where}', values).fetchone()[0]
+    page_size = 50
+    page = max(1, min(page, (count + page_size - 1) // page_size))
+    rows = db.execute(
+        f'SELECT * FROM {table} WHERE {where} ORDER BY {timestamp} DESC,id DESC LIMIT ? OFFSET ?',
+        (*values, page_size, (page - 1) * page_size)).fetchall()
+    if detail == 'operations':
+        rows = [dict(row) | {'status': operation_stage(row['finished'], json.loads(row['body']))}
+                for row in rows]
+    return rows, count, page, page_size
