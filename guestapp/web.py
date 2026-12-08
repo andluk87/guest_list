@@ -10,7 +10,8 @@ import sqlite3
 import time
 import threading
 from contextlib import closing
-from datetime import datetime, timedelta
+from datetime import date, datetime, time as wall_time, timedelta, timezone
+from zoneinfo import ZoneInfo
 from urllib.request import ProxyHandler, build_opener
 
 from cryptography.fernet import Fernet
@@ -158,7 +159,8 @@ def create_app(config=None):
         'settings': 'settings', 'users': 'users', 'user_edit': 'users',
         'token_issue': 'users', 'token_revoke': 'users',
         'bulk_routers': 'router_write', 'profiles': 'api_profiles', 'profile_edit': 'api_profiles',
-        'sources': 'sources', 'source_edit': 'sources',
+        'sources': 'sources', 'source_edit': 'sources', 'source_history': 'sources',
+        'source_refresh': 'sources',
     }
     public = {'login', 'login_token', 'health', 'static'}
     authenticated = {'index', 'status', 'logout', 'set_theme'}
@@ -285,7 +287,6 @@ def create_app(config=None):
     def localtime(value):
         if not value:
             return '—'
-        from zoneinfo import ZoneInfo
         return datetime.fromisoformat(value).astimezone(
             ZoneInfo(operations.settings()['timezone'])).strftime('%d.%m.%Y %H:%M:%S')
 
@@ -819,7 +820,69 @@ def create_app(config=None):
     @app.get('/sources')
     def sources():
         return render_template('sources.html', sources=[read_source(row['id']) for row in source_list()],
-                               formats=FORMATS)
+                               formats=FORMATS, summaries=operations.acl_history.summaries())
+
+    @app.get('/sources/<int:source_id>/history')
+    def source_history(source_id):
+        source = read_source(source_id)
+        if not source:
+            abort(404)
+        ip = request.args.get('ip', '').strip()
+        action = request.args.get('action', '')
+        start = request.args.get('start', '')
+        end = request.args.get('end', '')
+        page = max(1, min(100000000, request.args.get('page', 1, type=int)))
+        check_page = max(1, min(100000000, request.args.get('checks', 1, type=int)))
+        error = None
+        events, counts = [], {}
+        zone = ZoneInfo(operations.settings()['timezone'])
+
+        def utc_boundary(value, offset=0):
+            if value:
+                day = date.fromisoformat(value) + timedelta(days=offset)
+                return datetime.combine(day, wall_time.min, zone).astimezone(timezone.utc).isoformat()
+
+        try:
+            if ip:
+                ip = str(ipaddress.IPv4Address(ip))
+            if action not in ('', 'added', 'removed'):
+                raise ValueError
+            after, before = utc_boundary(start), utc_boundary(end, 1)
+            if after and before and after >= before:
+                raise ValueError
+            downloading = request.args.get('format') == 'csv'
+            events, counts = operations.acl_history.events(
+                source_id, ip, action, after, before, None if downloading else page)
+            if downloading:
+                output = io.StringIO()
+                writer = csv.writer(output)
+                writer.writerow(('IPv4', 'Событие', 'Время', 'Часовой пояс', 'Причина', 'Проверка'))
+                for row in events:
+                    reason = row['reason'] or ''
+                    if reason.startswith(('=', '+', '-', '@', chr(9), chr(13))):
+                        reason = "'" + reason
+                    writer.writerow((row['ip'], 'Пришёл' if row['action'] == 'added' else 'Ушёл',
+                                     localtime(row['observed']), str(zone), reason, row['check_id']))
+                return Response(output.getvalue(), content_type='text/csv; charset=utf-8',
+                                headers={'Content-Disposition': 'attachment; filename=acl-events.csv'})
+        except (ValueError, OverflowError):
+            error = 'Проверьте IPv4, тип события и диапазон дат'
+        checks, check_total = operations.acl_history.checks(source_id, check_page)
+        summary = operations.acl_history.summaries().get(source_id, {})
+        return render_template('source_history.html', source=source, events=events, counts=counts,
+                               checks=checks, check_total=check_total, page=page, check_page=check_page,
+                               summary=summary, zone=zone, error=error), 400 if error else 200
+
+    @app.post('/sources/<int:source_id>/refresh')
+    def source_refresh(source_id):
+        if not read_source(source_id):
+            abort(404)
+        try:
+            operations.fresh_acl(source_id)
+        except Exception:
+            # Failed fetches are recorded with their details in the source history.
+            pass
+        return redirect(url_for('source_history', source_id=source_id))
 
     def source_values(form):
         name, url, proxy = (form.get(field, '').strip() for field in ('name', 'url', 'proxy'))

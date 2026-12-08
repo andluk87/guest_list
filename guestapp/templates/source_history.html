@@ -1,0 +1,57 @@
+{% extends 'base.html' %}
+{% block title %}Статистика ACL{% endblock %}
+{% macro page_link(key, value, text) -%}
+  {% set params = request.args.to_dict() %}
+  {% set _ = params.update({key: value}) %}
+  <a href="{{ url_for('source_history', source_id=source.id, **params) }}">{{ text }}</a>
+{%- endmacro %}
+{% block content %}
+<section class="panel">
+  <div class="bar"><div><a href="{{ url_for('sources') }}">Источники ACL</a><h1>{{ source.name }}</h1></div>
+    <form method="post" action="{{ url_for('source_refresh', source_id=source.id) }}">
+      <input type="hidden" name="csrf" value="{{ session.csrf }}"><button>Проверить источник</button>
+    </form>
+  </div>
+  <div class="metrics">
+    <div class="metric"><small>IPv4 в последнем списке</small><strong>{{ summary.present|default(0 if summary.last and summary.last.total == 0 else '—') }}</strong></div>
+    <div class="metric"><small>Пришло за всё время</small><strong class="ok">+{{ summary.arrivals|default(0) }}</strong></div>
+    <div class="metric"><small>Ушло за всё время</small><strong class="error">−{{ summary.departures|default(0) }}</strong></div>
+    <div class="metric metric-time"><small>Последняя проверка</small><strong>{{ (summary.last.observed if summary.last else none)|localtime }}</strong></div>
+  </div>
+  {% if summary.last and summary.last.error %}<p role="alert" class="error">{{ summary.last.error }}. Показан последний успешно полученный список.</p>{% endif %}
+  <p class="muted">Указано время обнаружения изменения сервисом ({{ zone }}). Проверка источника обновляет статистику без записи в MikroTik.</p>
+</section>
+<section class="panel">
+  <h2>Появления и исчезновения IPv4</h2>
+  {% if error %}<p role="alert" class="error">{{ error }}</p>{% endif %}
+  <form class="fields">
+    <label>IPv4<input name="ip" value="{{ request.args.get('ip','') }}" placeholder="192.0.2.34"></label>
+    <label>Событие<select name="action"><option value="">Все</option><option value="added"{% if request.args.get('action') == 'added' %} selected{% endif %}>Пришёл</option><option value="removed"{% if request.args.get('action') == 'removed' %} selected{% endif %}>Ушёл</option></select></label>
+    <label>Дата с<input type="date" name="start" value="{{ request.args.get('start','') }}"></label>
+    <label>Дата по<input type="date" name="end" value="{{ request.args.get('end','') }}"></label>
+    <button>Найти</button><button name="format" value="csv" class="quiet">Экспорт CSV</button>
+  </form>
+  <p>По фильтру: пришло <strong>{{ counts.get('added', 0) }}</strong>, ушло <strong>{{ counts.get('removed', 0) }}</strong>.</p>
+  <div class="table"><table><thead><tr><th>Когда</th><th>IPv4</th><th>Событие</th><th>Причина из ACL</th><th>Проверка</th></tr></thead><tbody>
+  {% for event in events %}
+    <tr><td>{{ event.observed|localtime }}</td><td><a href="{{ url_for('source_history',source_id=source.id, ip=event.ip) }}">{{ event.ip }}</a></td>
+    <td><span class="badge {{ 'ok' if event.action == 'added' else 'error' }}">{{ 'Пришёл' if event.action == 'added' else 'Ушёл' }}</span></td>
+    <td>{{ event.reason or '—' }}</td><td>{{ event.check_id or 'Из старых данных' }}</td></tr>
+  {% else %}<tr><td colspan="5" class="muted">Нет событий по этому фильтру.</td></tr>{% endfor %}
+  </tbody></table></div>
+  <p class="actions">{% if page > 1 %}{{ page_link('page',page-1,'Назад') }}{% endif %}
+  {% if page * 50 < counts.get('added',0) + counts.get('removed',0) %}{{ page_link('page',page+1,'Далее') }}{% endif %}</p>
+</section>
+<section class="panel">
+  <h2>Проверки источника</h2>
+  <div class="table"><table><thead><tr><th>№</th><th>Когда</th><th>В списке</th><th>Пришло</th><th>Ушло</th><th>Результат</th></tr></thead><tbody>
+  {% for check in checks %}
+    <tr><td>{{ check.id }}</td><td>{{ check.observed|localtime }}</td><td>{{ check.total if check.total is not none else '—' }}</td>
+    <td>{{ check.added if not check.error else '—' }}</td><td>{{ check.removed if not check.error else '—' }}</td>
+    <td>{% if check.error %}<span class="error">{{ check.error }}</span>{% else %}<span class="ok">Получен</span>{% endif %}</td></tr>
+  {% else %}<tr><td colspan="6" class="muted">Проверок пока нет.</td></tr>{% endfor %}
+  </tbody></table></div>
+  <p class="actions">{% if check_page > 1 %}{{ page_link('checks',check_page-1,'Назад') }}{% endif %}
+  {% if check_page * 25 < check_total %}{{ page_link('checks',check_page+1,'Далее') }}{% endif %}</p>
+</section>
+{% endblock %}

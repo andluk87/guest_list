@@ -3,9 +3,18 @@
 {% block content %}
 <section class="panel">
   <div class="bar"><h1>Источники ACL</h1><a class="button" href="{{ url_for('source_edit') }}">Добавить источник</a></div>
-  <p>Для каждого MikroTik выберите источник, Address List и правило распределения адресов.</p>
-  <div class="table"><table><thead><tr><th>Источник</th><th>Формат</th><th>URL</th><th>HTTP-прокси</th><th></th></tr></thead><tbody>
-  {% for source in sources %}<tr><td>{{ source.name }}{% if source.id == 0 %}<br><small>Источник по умолчанию</small>{% endif %}</td><td>{{ formats[source.parser.format] }}</td><td><code>{{ source.url }}</code></td><td><code>{{ source.proxy or 'Прямое подключение' }}</code></td><td><a href="{{ url_for('source_edit',source_id=source.id) }}">Настроить</a></td></tr>{% endfor %}
-  </tbody></table></div>
+  <div class="table"><table>
+  <thead><tr><th>Источник</th><th>Подключение</th><th>IPv4 в последнем списке</th><th>Пришло / ушло за всё время</th><th>Последняя проверка</th><th></th></tr></thead>
+  <tbody>{% for source in sources %}{% set info = summaries.get(source.id, {}) %}
+  <tr>
+    <td><strong>{{ source.name }}</strong><br><small>{{ formats[source.parser.format] }}</small></td>
+    <td><code>{{ source.url }}</code><br><small>{{ source.proxy or 'Прямое подключение' }}</small></td>
+    <td>{{ info.present|default(0 if info.last and info.last.total == 0 else '—') }}</td>
+    <td><span class="ok">+{{ info.arrivals|default(0) }}</span> / <span class="error">−{{ info.departures|default(0) }}</span></td>
+    <td>{% if info.last %}{{ info.last.observed|localtime }}<br>
+      {% if info.last.error %}<span class="error">{{ info.last.error }}</span>{% else %}<small>+{{ info.last.added }} / −{{ info.last.removed }}</small>{% endif %}
+      {% else %}—{% endif %}</td>
+    <td><a href="{{ url_for('source_history',source_id=source.id) }}">Статистика IP</a><br><a href="{{ url_for('source_edit',source_id=source.id) }}">Настроить</a></td>
+  </tr>{% endfor %}</tbody></table></div>
 </section>
 {% endblock %}

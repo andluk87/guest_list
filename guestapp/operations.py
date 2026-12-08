@@ -12,15 +12,18 @@ from urllib.request import urlopen
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import sync
+from .acl_history import AclHistory
 
 LOG = logging.getLogger(__name__)
 DEFAULTS = {
-    'interval': 300, 'connect_timeout': 5, 'api_timeout': 10, 'attempts': 3,
+    'interval': 300, 'acl_stats_interval': 300, 'connect_timeout': 5, 'api_timeout': 10, 'attempts': 3,
     'parallel': 3, 'history_days': 90, 'snapshot_days': 30, 'timezone': 'Asia/Anadyr',
     'max_add': 50, 'max_remove': 30, 'max_change_pct': 35, 'acl_drop_pct': 25,
 }
 LABELS = {
-    'interval': 'Интервал, секунд (0 — вручную)', 'connect_timeout': 'Таймаут подключения, с',
+    'interval': 'Интервал синхронизации, с (0 — вручную)',
+    'acl_stats_interval': 'Опрос источников для статистики, с (0 — выключен)',
+    'connect_timeout': 'Таймаут подключения, с',
     'api_timeout': 'Таймаут API, с', 'attempts': 'Попыток подключения',
     'parallel': 'Параллельных подключений', 'history_days': 'Хранение истории, дней',
     'snapshot_days': 'Хранение снимков, дней', 'timezone': 'Часовой пояс',
@@ -28,7 +31,7 @@ LABELS = {
     'max_change_pct': 'Максимум изменений, %', 'acl_drop_pct': 'Максимум сокращения ACL, %',
 }
 LIMITS = {
-    'interval': (0, 86400), 'connect_timeout': (1, 120), 'api_timeout': (1, 180),
+    'interval': (0, 86400), 'acl_stats_interval': (0, 86400), 'connect_timeout': (1, 120), 'api_timeout': (1, 180),
     'attempts': (1, 8), 'parallel': (1, 16), 'history_days': (1, 3650),
     'snapshot_days': (1, 3650), 'max_add': (0, 100000), 'max_remove': (0, 100000),
     'max_change_pct': (0, 100), 'acl_drop_pct': (0, 100),
@@ -64,6 +67,7 @@ class Operations:
         self.open_router = open_router
         self.config = config
         self.lock = threading.Lock()
+        self.source_locks = {}
         self.progress = {'stage': 'Ожидание'}
         self.next_run = None
         self.last_schedule = time.monotonic()
@@ -101,6 +105,8 @@ class Operations:
                 values['interval'] = int(config['SYNC_INTERVAL'])
             db.execute('INSERT OR IGNORE INTO settings VALUES (1, ?)', (json.dumps(values),))
 
+        self.acl_history = AclHistory(database)
+
     def settings(self):
         with closing(self.database()) as db:
             row = db.execute('SELECT body FROM settings WHERE id=1').fetchone()
@@ -109,7 +115,7 @@ class Operations:
     def save_settings(self, form, actor='Администратор'):
         values = {}
         for key, (low, high) in LIMITS.items():
-            value = int(form.get(key, ''))
+            value = int(form.get(key, DEFAULTS[key] if key == 'acl_stats_interval' else ''))
             if not low <= value <= high:
                 raise ValueError(f'{LABELS[key]}: допустимо {low}–{high}')
             values[key] = value
@@ -137,45 +143,16 @@ class Operations:
             db.execute('INSERT OR REPLACE INTO metadata VALUES (?,?)', (key, json.dumps(value)))
 
     def remember_acl(self, acl):
-        stamp = now()
-        reasons = getattr(acl, 'reasons', {})
-        with closing(self.database()) as db, db:
-            current = {row[0] for row in db.execute('SELECT ip FROM acl_state WHERE present=1')}
-            db.executemany('UPDATE acl_state SET present=0, changed=? WHERE ip=?',
-                           ((stamp, ip) for ip in current - acl))
-            db.executemany("""
-                INSERT INTO acl_state (ip,present,first_seen,changed,reason) VALUES (?,1,?,?,?)
-                ON CONFLICT(ip) DO UPDATE SET present=1, changed=excluded.changed, reason=excluded.reason
-            """, ((ip, stamp, stamp, reasons.get(ip)) for ip in acl - current))
-            db.executemany('UPDATE acl_state SET reason=?, changed=? WHERE ip=? AND reason IS NOT ?',
-                           ((reasons.get(ip), stamp, ip, reasons.get(ip)) for ip in acl & current))
-        self.put_metadata('acl_checked', stamp)
-        self.put_metadata('acl_error', None)
+        self.acl_history.snapshot(0, acl, now())
 
     def fresh_acl(self, source_id=0):
-        suffix = f':{source_id}' if source_id else ''
-        try:
-            acl = self.fetch_acl(source_id) if source_id else self.fetch_acl()
-        except Exception as error:
-            self.put_metadata('acl_error' + suffix, str(error) or type(error).__name__)
-            raise
-        if not source_id:
-            self.remember_acl(acl)
-        else:
-            stamp = now()
-            reasons = getattr(acl, 'reasons', {})
-            with closing(self.database()) as db, db:
-                current = {row[0] for row in db.execute(
-                    'SELECT ip FROM source_acl_state WHERE source_id=? AND present=1', (source_id,))}
-                db.executemany('UPDATE source_acl_state SET present=0,changed=? WHERE source_id=? AND ip=?',
-                               ((stamp, source_id, ip) for ip in current - acl))
-                db.executemany("""
-                    INSERT INTO source_acl_state VALUES (?,?,1,?,?,?)
-                    ON CONFLICT(source_id,ip) DO UPDATE SET present=1,changed=excluded.changed,
-                    reason=excluded.reason WHERE present=0 OR reason IS NOT excluded.reason
-                """, ((source_id, ip, stamp, stamp, reasons.get(ip)) for ip in acl))
-            self.put_metadata('acl_checked' + suffix, stamp)
-            self.put_metadata('acl_error' + suffix, None)
+        with self.source_locks.setdefault(source_id, threading.Lock()):
+            try:
+                acl = self.fetch_acl(source_id) if source_id else self.fetch_acl()
+            except Exception as error:
+                self.acl_history.snapshot(source_id, None, now(), str(error) or type(error).__name__)
+                raise
+            self.acl_history.snapshot(source_id, acl, now())
         return acl
 
     def collect_sources(self, routers):
@@ -438,6 +415,28 @@ class Operations:
                     self.put_metadata('telegram_last', issues)
         except Exception:
             LOG.warning('Не удалось отправить уведомление Telegram')
+
+    def poll_acl_sources(self):
+        with closing(self.database()) as db:
+            ids = {row[0] for row in db.execute('SELECT id FROM acl_sources')}
+        for source_id in sorted(ids | {0}):
+            try:
+                self.fresh_acl(source_id)
+            except Exception:
+                # The read failure is already written to the source journal.
+                continue
+
+    def schedule_acl_statistics(self):
+        last_poll = time.monotonic()
+        while True:
+            interval = self.settings()['acl_stats_interval']
+            current = time.monotonic()
+            if interval and current - last_poll >= interval:
+                self.poll_acl_sources()
+                last_poll = time.monotonic()
+            elif not interval:
+                last_poll = current
+            time.sleep(2)
 
     def schedule(self):
         while True:
