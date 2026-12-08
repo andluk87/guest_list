@@ -75,6 +75,6 @@ class AnalyticsTest(unittest.TestCase):
         response = client.get('/analytics')
         self.assertEqual(response.status_code, 200)
         html = response.get_data(as_text=True)
-        self.assertIn('Доступны по последней проверке', html)
+        self.assertIn('Доступность MikroTik', html)
         self.assertNotIn('Результаты синхронизаций', html)
         self.assertNotIn('Оборот IPv4 по дням', html)

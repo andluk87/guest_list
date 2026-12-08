@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Главная{% endblock %} · Guest List</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='panel.css') }}">
+  {% block head %}{% endblock %}
 </head>
 <body class="{{ 'workspace' if account and not account.must_change_password else 'signed-out' }}">
   {% if account and not account.must_change_password %}

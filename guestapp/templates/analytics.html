@@ -1,104 +1,140 @@
 {% extends 'base.html' %}
 {% block title %}Аналитика{% endblock %}
+{% block head %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='analytics.css') }}">
+  <script defer src="{{ url_for('static', filename='analytics.js') }}"></script>
+{% endblock %}
+{% macro number(value) -%}{{ '{:,}'.format(value)|replace(',', ' ') }}{%- endmacro %}
+{% macro indicator(tone, symbol, label, value, note) -%}
+<article class="analytics-indicator indicator-{{ tone }}">
+  <div class="indicator-title"><span class="indicator-symbol" aria-hidden="true">{{ symbol }}</span>{{ label }}</div>
+  <strong>{{ value }}</strong><small>{{ note }}</small>
+</article>
+{%- endmacro %}
 {% block content %}
-<header class="bar analytics-heading">
-  <div><h1>Аналитика</h1><p class="muted">Изменения ACL, результаты синхронизации и доступность MikroTik</p></div>
-  <form class="fields analytics-filter" method="get">
-    <label>Период<select name="days">{% for value in [7,30,90] %}<option value="{{ value }}"{% if days == value %} selected{% endif %}>{{ value }} дней</option>{% endfor %}</select></label>
-    {% if acl_stats %}<label>Источник ACL<select name="source_id"><option value="">Все источники</option>{% for source in sources %}<option value="{{ source.id }}"{% if source.id == selected_source %} selected{% endif %}>{{ source.name }}</option>{% endfor %}</select></label>{% endif %}
-    <button>Показать</button>
-  </form>
-</header>
-<div class="metrics">
+<div class="analytics-page">
+  <header class="analytics-head">
+    <div><h1>Аналитика</h1><p>Изменения ACL и состояние синхронизации MikroTik</p></div>
+    <form method="get" class="analytics-controls">
+      <fieldset><legend>Период</legend><div class="period-switch">
+        {% for value in [7,30,90] %}<label><input type="radio" name="days" value="{{ value }}"{% if days == value %} checked{% endif %}><span>{{ value }} дн.</span></label>{% endfor %}
+      </div></fieldset>
+      {% if acl_stats %}<label class="analytics-source-filter">Источник ACL<select name="source_id"><option value="">Все источники</option>{% for source in sources %}<option value="{{ source.id }}"{% if source.id == selected_source %} selected{% endif %}>{{ source.name }}</option>{% endfor %}</select></label>{% endif %}
+      <button>Показать</button>
+    </form>
+  </header>
+  <div class="analytics-overview" aria-label="Сводка за период">
+    {% if acl_stats %}
+      {{ indicator('mint', '+', 'Пришли в ACL', number(acl_stats.totals.added), 'События добавления IPv4') }}
+      {{ indicator('peach', '−', 'Ушли из ACL', number(acl_stats.totals.removed), 'События удаления IPv4') }}
+      {{ indicator('lilac', '≋', 'Проверки источников', number(acl_stats.totals.checks), 'С ошибкой: ' ~ number(acl_stats.totals.failed)) }}
+    {% endif %}
+    {% if operation_stats and fleet %}
+      {{ indicator('blue', '↻', 'Синхронизации', number(operation_stats.total), 'MikroTik доступны: ' ~ fleet.available ~ ' из ' ~ (fleet.available + fleet.failed + fleet.unknown)) }}
+    {% elif operation_stats %}
+      {{ indicator('blue', '↻', 'Синхронизации', number(operation_stats.total), 'За выбранный период') }}
+    {% elif fleet %}
+      {{ indicator('blue', '◉', 'MikroTik доступны', fleet.available ~ ' из ' ~ (fleet.available + fleet.failed + fleet.unknown), 'По последней проверке') }}
+    {% endif %}
+  </div>
+
+  <div class="analytics-grid{% if acl_stats and operation_stats %} has-both{% endif %}">
   {% if acl_stats %}
-  <div class="metric"><small>Появления IPv4</small><strong class="ok">+{{ acl_stats.totals.added }}</strong></div>
-  <div class="metric"><small>Исчезновения IPv4</small><strong class="error">−{{ acl_stats.totals.removed }}</strong></div>
-  <div class="metric"><small>Проверки ACL</small><strong>{{ acl_stats.totals.checks }}</strong><small>С ошибкой: {{ acl_stats.totals.failed }}</small></div>
+    <section class="analytics-chart">
+      <div class="analytics-chart-top">
+        <div><h2>Оборот IPv4 по дням</h2><p>{{ acl_stats.series[0].day.strftime('%d.%m') }}–{{ acl_stats.series[-1].day.strftime('%d.%m.%Y') }} · {{ zone }}</p></div>
+        <div class="analytics-legend" aria-label="Ряды графика">
+          <button type="button" class="chart-toggle arrival" data-series="added" aria-pressed="true"><i></i>Пришли</button>
+          <button type="button" class="chart-toggle departure" data-series="removed" aria-pressed="true"><i></i>Ушли</button>
+        </div>
+      </div>
+      <div class="analytics-plot">
+        <canvas tabindex="0" aria-label="График изменений IPv4. Стрелки переключают день. Точные значения в таблице под графиком."></canvas>
+        <div data-chart-tip class="analytics-tooltip" role="status" hidden></div>
+        <script type="application/json" id="acl-chart-data">[
+          {% for row in acl_stats.series %}{{ {'date':row.day.strftime('%d.%m'), 'added':row.added, 'removed':row.removed}|tojson }}{% if not loop.last %},{% endif %}{% endfor %}
+        ]</script>
+      </div>
+      <div class="analytics-chart-foot">
+        {% if not acl_stats.totals.added and not acl_stats.totals.removed %}<p>За этот период изменений в ACL не зарегистрировано.</p>{% endif %}
+        <details class="analytics-detail">
+          <summary>Точные значения по дням</summary>
+          <div class="table"><table><thead><tr><th>Дата</th><th>Пришли</th><th>Ушли</th><th>Проверки ACL</th><th>Ошибки</th></tr></thead><tbody>
+          {% for row in acl_stats.series|reverse %}<tr><td>{{ row.day.strftime('%d.%m.%Y') }}</td><td>{{ row.added }}</td><td>{{ row.removed }}</td><td>{{ row.checks }}</td><td>{{ row.failed }}</td></tr>{% endfor %}
+          </tbody></table></div>
+        </details>
+      </div>
+    </section>
   {% endif %}
+
   {% if operation_stats %}
-  <div class="metric"><small>Операции синхронизации</small><strong>{{ operation_stats.total }}</strong></div>
-  <div class="metric"><small>Добавлено / удалено на MikroTik</small><strong>{{ operation_stats.totals.added }} / {{ operation_stats.totals.removed }}</strong><small>Без подтверждения: {{ operation_stats.totals.commands_unknown }}</small></div>
+    <section class="analytics-card analytics-outcomes">
+      <div class="analytics-card-head"><h2>Синхронизации</h2><a href="{{ url_for('history') }}">История <span class="analytics-link-arrow" aria-hidden="true"></span></a></div>
+      {% set ring = namespace(cursor=0, segments=[]) %}
+      {% for stage in operation_stats.stages %}
+        {% if stage.count %}
+          {% set next = ring.cursor + (stage.count / operation_stats.total * 100) %}
+          {% set ring.segments = ring.segments + ['var(--outcome-' ~ loop.index ~ ') ' ~ ring.cursor ~ '% ' ~ next ~ '%'] %}
+          {% set ring.cursor = next %}
+        {% endif %}
+      {% endfor %}
+      <div class="outcome-ring"{% if ring.segments %} style="--ring: conic-gradient({{ ring.segments|join(', ') }})"{% endif %}>
+        <div class="outcome-center"><strong>{{ number(operation_stats.total) }}</strong><span>Операций</span></div>
+      </div>
+      <ul class="outcome-list">
+        {% for stage in operation_stats.stages %}<li style="--status: var(--outcome-{{ loop.index }})"><i></i><span>{{ stage.label }}</span><strong>{{ number(stage.count) }}</strong></li>{% endfor %}
+      </ul>
+      <div class="outcome-changes">
+        <div><small>Добавлено</small><strong class="ok">+{{ number(operation_stats.totals.added) }}</strong></div>
+        <div><small>Удалено</small><strong class="error">−{{ number(operation_stats.totals.removed) }}</strong></div>
+      </div>
+      {% if operation_stats.totals.commands_unknown %}<p class="muted">Команд без подтверждения: {{ operation_stats.totals.commands_unknown }}</p>{% endif %}
+      <details class="analytics-detail"><summary>Результаты по дням</summary><div class="table">
+        <table><thead><tr><th>Дата</th>{% for stage in operation_stats.stages %}<th>{{ stage.label }}</th>{% endfor %}</tr></thead><tbody>
+        {% for day in operation_stats.daily|reverse %}<tr><td>{{ day.strftime('%d.%m.%Y') }}</td>{% for stage in operation_stats.stages %}<td>{{ operation_stats.daily[day][stage.label] }}</td>{% endfor %}</tr>{% endfor %}
+        </tbody></table>
+      </div></details>
+    </section>
+  {% endif %}
+  </div>
+
+  <div class="analytics-lower">
+  {% if acl_stats %}
+    <section class="analytics-card">
+      <div class="analytics-card-head"><h2>Источники ACL</h2><a href="{{ url_for('sources') }}">Все источники <span class="analytics-link-arrow" aria-hidden="true"></span></a></div>
+      <div class="table"><table><thead><tr><th>Источник</th><th>IPv4</th><th>Изменения</th><th>Проверка</th></tr></thead><tbody>
+      {% for row in source_rows %}<tr>
+        <td><a href="{{ url_for('source_history', source_id=row.id) }}">{{ row.name }}</a></td><td>{{ row.present|default(0 if row.last and row.last.total == 0 else '—') }}</td>
+        <td>{% if row.last and not row.last.error %}<span class="ok">+{{ row.last.added }}</span> / <span class="error">−{{ row.last.removed }}</span>{% else %}—{% endif %}</td>
+        <td>{% if row.last %}{{ row.last.observed|localtime }}{% if row.last.error %}<br><small class="error">{{ row.last.error }}</small>{% endif %}{% else %}—{% endif %}</td>
+      </tr>{% endfor %}
+      </tbody></table></div>
+    </section>
   {% endif %}
   {% if fleet %}
-  <div class="metric"><small>Доступны по последней проверке</small><strong>{{ fleet.available }} из {{ fleet.available + fleet.failed + fleet.unknown }}</strong><small>Недоступны: {{ fleet.failed }} · Не проверены: {{ fleet.unknown }}</small></div>
+    <section class="analytics-card">
+      <div class="analytics-card-head"><h2>Доступность MikroTik</h2><a href="{{ url_for('routers') }}">Маршрутизаторы <span class="analytics-link-arrow" aria-hidden="true"></span></a></div>
+      <div class="fleet-grid">
+        <div><strong class="ok">{{ fleet.available }}</strong><small>Доступны</small></div>
+        <div><strong class="error">{{ fleet.failed }}</strong><small>Недоступны</small></div>
+        <div><strong>{{ fleet.unknown }}</strong><small>Не проверены</small></div>
+      </div>
+      {% if fleet.issues %}<div class="table"><table><thead><tr><th>Устройство</th><th>Последняя ошибка</th><th>Проверка</th></tr></thead><tbody>
+      {% for row in fleet.issues %}<tr><td>{{ row.name }}</td><td class="error">{{ row.error }}</td><td>{{ row.checked|localtime }}</td></tr>{% endfor %}
+      </tbody></table></div>{% endif %}
+    </section>
+  {% endif %}
+  </div>
+  {% if operation_stats %}
+  <section class="analytics-card">
+    <div class="analytics-card-head"><h2>MikroTik с наибольшим числом ошибок</h2></div>
+    {% if operation_stats.affected %}
+    <div class="table"><table><thead><tr><th>Маршрутизатор</th><th>Ошибок</th><th>Последняя причина</th><th>Операция</th></tr></thead><tbody>
+    {% for row in operation_stats.affected %}<tr><td>{{ row.name }}</td><td><span class="badge error">{{ row.count }}</span></td><td>{{ row.error }}</td>
+    <td><a href="{{ url_for('history_detail', operation_id=row.operation) }}">{{ row.when|localtime }}</a></td></tr>{% endfor %}
+    </tbody></table></div>
+    {% else %}<p class="analytics-empty"><span aria-hidden="true">✓</span> Ошибок MikroTik за выбранный период не зарегистрировано.</p>{% endif %}
+  </section>
   {% endif %}
 </div>
-{% if acl_stats %}
-<section class="panel">
-  <div class="bar"><h2>Оборот IPv4 по дням</h2><span class="muted">{{ zone }}</span></div>
-  <p class="muted">Появления и исчезновения считаются отдельно для каждого источника. Повторное появление IP считается новым событием.</p>
-  {% if acl_stats.totals.added or acl_stats.totals.removed %}
-  <div class="chart-legend"><span><i class="swatch chart-arrival"></i>Пришли</span><span><i class="swatch chart-departure"></i>Ушли</span><span class="muted">Шкала: до {{ acl_stats.peak }} событий в день</span></div>
-  <div class="chart-scroll">
-    <div class="acl-chart" style="--days: {{ days }}" role="group" aria-label="Дневные изменения IPv4">
-      {% for row in acl_stats.series %}
-      <div class="day-column" tabindex="0" aria-label="{{ row.day.strftime('%d.%m.%Y') }}: пришло {{ row.added }}, ушло {{ row.removed }}"
-           data-tooltip="{{ row.day.strftime('%d.%m') }} · +{{ row.added }} / −{{ row.removed }}">
-        <div class="day-bars">
-          <span class="chart-arrival" style="--height: {{ row.added_pct }}%"></span>
-          <span class="chart-departure" style="--height: {{ row.removed_pct }}%"></span>
-        </div>
-        <span class="day-label">{% if days == 7 or loop.first or loop.last or loop.index0 % 7 == 0 %}{{ row.day.strftime('%d.%m') }}{% endif %}</span>
-      </div>
-      {% endfor %}
-    </div>
-  </div>
-  {% else %}<p class="muted">За выбранный период события не зарегистрированы.</p>{% endif %}
-  <details class="analytics-detail">
-    <summary>Точные значения по дням</summary>
-    <div class="table"><table><thead><tr><th>Дата</th><th>Пришли</th><th>Ушли</th><th>Проверки ACL</th><th>Ошибки</th></tr></thead><tbody>
-    {% for row in acl_stats.series|reverse %}<tr><td>{{ row.day.strftime('%d.%m.%Y') }}</td><td>{{ row.added }}</td><td>{{ row.removed }}</td><td>{{ row.checks }}</td><td>{{ row.failed }}</td></tr>{% endfor %}
-    </tbody></table></div>
-  </details>
-</section>
-<section class="panel">
-  <h2>Источники по последней проверке</h2>
-  <div class="table"><table><thead><tr><th>Источник</th><th>IPv4</th><th>Изменения</th><th>Последняя проверка</th></tr></thead><tbody>
-  {% for row in source_rows %}<tr>
-    <td><a href="{{ url_for('source_history', source_id=row.id) }}">{{ row.name }}</a></td><td>{{ row.present|default(0 if row.last and row.last.total == 0 else '—') }}</td>
-    <td>{% if row.last and not row.last.error %}<span class="ok">+{{ row.last.added }}</span> / <span class="error">−{{ row.last.removed }}</span>{% else %}—{% endif %}</td>
-    <td>{% if row.last %}{{ row.last.observed|localtime }}{% if row.last.error %}<br><small class="error">{{ row.last.error }}</small>{% endif %}{% else %}—{% endif %}</td>
-  </tr>{% endfor %}
-  </tbody></table></div>
-</section>
-{% endif %}
-{% if operation_stats %}
-<section class="panel">
-  <div class="bar"><h2>Результаты синхронизаций</h2><a href="{{ url_for('history') }}">История операций</a></div>
-  <p class="muted">Все маршрутизаторы за выбранный период. Фильтр источника применяется только к данным ACL.</p>
-  {% if operation_stats.total %}
-  <div class="chart-distribution">
-    {% for stage in operation_stats.stages %}
-    <div class="distribution-row"><span>{{ stage.label }}</span>
-      <meter min="0" max="{{ operation_stats.total }}" value="{{ stage.count }}" aria-label="{{ stage.label }}">{{ stage.count }}</meter>
-      <strong>{{ stage.count }}</strong>
-    </div>
-    {% endfor %}
-  </div>
-  <details class="analytics-detail"><summary>Результаты по дням</summary><div class="table">
-    <table><thead><tr><th>Дата</th>{% for stage in operation_stats.stages %}<th>{{ stage.label }}</th>{% endfor %}</tr></thead><tbody>
-    {% for day in operation_stats.daily|reverse %}<tr><td>{{ day.strftime('%d.%m.%Y') }}</td>{% for stage in operation_stats.stages %}<td>{{ operation_stats.daily[day][stage.label] }}</td>{% endfor %}</tr>{% endfor %}
-    </tbody></table></div></details>
-  {% else %}<p class="muted">За выбранный период операций нет.</p>{% endif %}
-</section>
-<section class="panel">
-  <h2>MikroTik с наибольшим числом ошибок</h2>
-  {% if operation_stats.affected %}
-  <div class="table"><table><thead><tr><th>Маршрутизатор</th><th>Ошибок</th><th>Последняя причина</th><th>Операция</th></tr></thead><tbody>
-  {% for row in operation_stats.affected %}
-  <tr><td>{{ row.name }}</td><td><span class="badge error">{{ row.count }}</span></td><td>{{ row.error }}</td>
-  <td><a href="{{ url_for('history_detail', operation_id=row.operation) }}">{{ row.when|localtime }}</a></td></tr>
-  {% endfor %}
-  </tbody></table></div>
-  {% else %}<p class="muted">Нет зарегистрированных ошибок MikroTik за выбранный период.</p>{% endif %}
-</section>
-{% endif %}
-{% if fleet and fleet.issues %}
-<section class="panel">
-  <div class="bar"><h2>Недоступны по последней проверке</h2><a href="{{ url_for('routers') }}">Маршрутизаторы</a></div>
-  <div class="table"><table><thead><tr><th>Маршрутизатор</th><th>Ошибка</th><th>Проверено</th></tr></thead><tbody>
-  {% for row in fleet.issues %}<tr><td>{{ row.name }}</td><td class="error">{{ row.error }}</td><td>{{ row.checked|localtime }}</td></tr>{% endfor %}
-  </tbody></table></div>
-</section>
-{% endif %}
 {% endblock %}

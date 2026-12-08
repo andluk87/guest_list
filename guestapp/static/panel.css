@@ -124,41 +124,7 @@ fieldset { border: 1px solid var(--line); border-radius: var(--radius); margin: 
 [hidden] { display: none !important }
 textarea { resize: vertical }
 
-.analytics-heading { align-items: end }
-.analytics-filter { flex: 1 1 340px; max-width: 470px }
-.chart-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-block: 12px }
-.swatch { display: inline-block; width: 10px; height: 10px; margin-right: 5px; border-radius: 2px }
-.chart-arrival { background: var(--chart-arrival, #087962) }
-.chart-departure { background: var(--chart-departure, #b54d48) }
-:root[data-theme="dark"] { --chart-arrival: #61d5b3; --chart-departure: #f18289 }
-:root[data-theme="compact"] { --chart-arrival: #355aab; --chart-departure: #a94363 }
-.chart-scroll { overflow-x: auto; padding: 8px 4px 2px; margin-block: 6px }
-.acl-chart {
-  display: grid; grid-template-columns: repeat(var(--days), minmax(0, 1fr));
-  min-width: max(100%, calc(var(--days) * 20px)); min-height: 192px;
-  padding: 22px 4px 0; border: 1px solid var(--line); border-radius: var(--radius);
-  background: var(--inset);
-}
-.day-column { position: relative; min-width: 0 }
-.day-column:hover, .day-column:focus-visible { background: var(--surface); z-index: 1 }
-.day-column:hover::after, .day-column:focus-visible::after {
-  content: attr(data-tooltip); position: absolute; top: -19px; left: 0; white-space: nowrap;
-  background: var(--side); color: var(--side-text); padding: 2px 6px; border-radius: 4px; font-size: 12px;
-}
-.day-column:nth-last-child(-n+3)::after { left: auto; right: 0 }
-.day-bars { display: flex; justify-content: center; align-items: end; gap: 2px; height: 140px; border-bottom: 1px solid var(--line) }
-.day-bars span { width: min(42%, 32px); height: var(--height); border-radius: 3px 3px 0 0 }
-.day-label { display: block; min-height: 20px; margin-left: 1px; white-space: nowrap; color: var(--muted); font-size: 10px }
-.analytics-detail { margin-top: 16px }
-.analytics-detail summary { cursor: pointer; color: var(--accent); font-weight: 650; margin-bottom: 8px }
-.chart-distribution { display: grid; gap: 8px; max-width: 750px }
-.distribution-row { display: grid; grid-template-columns: minmax(120px, 185px) minmax(70px, 1fr) 34px; align-items: center; gap: 8px }
-.distribution-row meter { width: 100%; height: 19px }
-@media (max-width: 420px) {
-  .analytics-filter { max-width: 100% }
-  .distribution-row { grid-template-columns: minmax(94px, 120px) minmax(55px, 1fr) 26px; font-size: 13px }
-}
-main, .analytics-filter, .chart-scroll, .analytics-detail { min-width: 0 }
+main { min-width: 0 }
 @media (max-width: 760px) {
   .workspace { grid-template-columns: minmax(0, 1fr) }
 }
