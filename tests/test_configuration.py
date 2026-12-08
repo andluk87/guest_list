@@ -64,6 +64,18 @@ class ConfigurationTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 parse_addresses(payload, config)
 
+    def test_create_api_profile_during_sync(self):
+        with self.ops.lock:
+            self.assertEqual(self.post('/profiles/new', name='Remote', username='apiuser',
+                                       password='fixture-router').status_code, 302)
+            duplicate = self.post('/profiles/new', name='Remote', username='apiuser', password='fixture-router')
+            self.assertEqual(duplicate.status_code, 400)
+            edit = self.post('/profiles/1', name='Changed', username='apiuser', password='fixture-router')
+            self.assertEqual(edit.status_code, 409)
+            self.assertIn('после завершения синхронизации', edit.get_data(as_text=True))
+            self.assertTrue(self.ops.lock.locked())
+        self.assertIn('Remote', self.client.get('/profiles').get_data(as_text=True))
+
     def test_profiles_bulk_and_source_assignment(self):
         for route in ['/profiles', '/profiles/new', '/sources', '/sources/0', '/sources/new', '/routers/bulk']:
             self.assertEqual(self.client.get(route).status_code, 200, route)

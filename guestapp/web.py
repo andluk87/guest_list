@@ -866,8 +866,10 @@ def create_app(config=None):
         try:
             if not name or not username or (profile is None and not password):
                 raise ValueError('Укажите название, логин и пароль API')
-            if not operations.lock.acquire(blocking=False):
-                abort(409, 'Идёт синхронизация')
+            editing = profile is not None
+            if editing and not operations.lock.acquire(blocking=False):
+                return render_template('profile.html', profile={'id': profile_id, 'name': name, 'username': username},
+                                       error='Профиль можно изменить после завершения синхронизации.'), 409
             try:
                 with closing(database()) as db, db:
                     if profile is None:
@@ -878,11 +880,13 @@ def create_app(config=None):
                                    (name, username, cipher.encrypt(password.encode()), profile_id))
                     else:
                         db.execute('UPDATE api_profiles SET name=?,username=? WHERE id=?', (name, username, profile_id))
-                    db.execute('DELETE FROM observations WHERE router_id IN (SELECT id FROM routers WHERE profile_id=?)',
-                               (profile_id,))
+                    if editing:
+                        db.execute('DELETE FROM observations WHERE router_id IN (SELECT id FROM routers WHERE profile_id=?)',
+                                   (profile_id,))
                 operations.audit('Настройки профиля API', {'name': name}, actor=g.account['username'])
             finally:
-                operations.lock.release()
+                if editing:
+                    operations.lock.release()
         except (ValueError, sqlite3.IntegrityError) as error:
             return render_template('profile.html', profile={'id': profile_id, 'name': name, 'username': username},
                                    error='Название профиля уже занято' if isinstance(error, sqlite3.IntegrityError)
