@@ -1,0 +1,15 @@
+{% extends 'base.html' %}
+{% block title %}Пользователи{% endblock %}
+{% block content %}
+<section class="panel">
+  <div class="bar"><h1>Пользователи</h1><a class="button" href="{{ url_for('user_edit') }}">Добавить пользователя</a></div>
+  <div class="table"><table><thead><tr><th>Логин</th><th>Статус</th><th>Права доступа</th><th></th></tr></thead><tbody>
+  {% for user in users %}
+    <tr><td><strong>{{ user.username }}</strong>{% if user.bootstrap %}<br><small>Основной администратор</small>{% endif %}</td>
+    <td><span class="badge {{ 'ok' if user.active else 'error' }}">{{ 'Активен' if user.active else 'Отключён' }}</span></td>
+    <td>{{ 'Все сервисы' if user.bootstrap else '%s из %s'|format(user.permissions|length, services|length) }}</td>
+    <td><a href="{{ url_for('user_edit', account_id=user.id) }}">Права и токены</a></td></tr>
+  {% endfor %}
+  </tbody></table></div>
+</section>
+{% endblock %}

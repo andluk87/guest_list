@@ -5,6 +5,8 @@ services:
     ports:
       - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-3000}:3000"
     environment:
+      ADMIN_USERNAME: "${ADMIN_USERNAME:-admin}"
+      SESSION_COOKIE_SECURE: "${SESSION_COOKIE_SECURE:-0}"
       ADMIN_PASSWORD: "${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}"
       DATA_KEY: "${DATA_KEY:?Set DATA_KEY in .env}"
       ACL_URL: "${ACL_URL:-http://10.200.131.253/chukotka2/api/acl_list}"

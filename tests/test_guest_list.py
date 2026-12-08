@@ -69,7 +69,7 @@ class GuestListTest(unittest.TestCase):
         self.ops = self.app.extensions['operations']
         self.client = self.app.test_client()
         self.client.get('/login')
-        self.assertEqual(self.post('/login', password='fixture').status_code, 302)
+        self.assertEqual(self.post('/login', username='admin', password='fixture').status_code, 302)
         self.client.get('/')
 
     def fetch(self, *_):

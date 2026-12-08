@@ -93,7 +93,7 @@ class Operations:
             row = db.execute('SELECT body FROM settings WHERE id=1').fetchone()
         return dict(DEFAULTS, **json.loads(row[0]))
 
-    def save_settings(self, form):
+    def save_settings(self, form, actor='Администратор'):
         values = {}
         for key, (low, high) in LIMITS.items():
             value = int(form.get(key, ''))
@@ -107,12 +107,12 @@ class Operations:
             raise ValueError('Укажите часовой пояс IANA') from error
         with closing(self.database()) as db, db:
             db.execute('UPDATE settings SET body=? WHERE id=1', (json.dumps(values),))
-        self.audit('Изменение настроек', {'settings': values})
+        self.audit('Изменение настроек', {'settings': values}, actor=actor)
 
-    def audit(self, mode, body):
+    def audit(self, mode, body, actor='Администратор'):
         with closing(self.database()) as db, db:
             return db.execute('INSERT INTO operations (started,finished,mode,actor,body) VALUES (?,?,?,?,?)',
-                              (now(), now(), mode, 'Администратор', json.dumps(body))).lastrowid
+                              (now(), now(), mode, actor, json.dumps(body))).lastrowid
 
     def metadata(self, key, default=None):
         with closing(self.database()) as db:
@@ -247,11 +247,11 @@ class Operations:
             self.remember_router(router, {'error': result['error'], 'sync_state': 'Ошибка'})
         return result
 
-    def start(self, ids=None, automatic=False, confirmation=None, restore_id=None):
+    def start(self, ids=None, automatic=False, confirmation=None, restore_id=None, actor='Администратор'):
         if not self.lock.acquire(blocking=False):
             return False
         mode = 'Восстановление' if restore_id is not None else 'Автоматически' if automatic else 'Вручную'
-        actor = 'Планировщик' if automatic else 'Администратор'
+        actor = 'Планировщик' if automatic else actor
         started = time.monotonic()
         try:
             with closing(self.database()) as db, db:

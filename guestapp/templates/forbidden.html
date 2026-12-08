@@ -1,0 +1,5 @@
+{% extends 'base.html' %}
+{% block title %}Доступ ограничен{% endblock %}
+{% block content %}
+<section class="panel"><h1>Доступ ограничен</h1><p>Для этого раздела или действия вашей учётной записи требуется дополнительное право.</p><a class="button" href="{{ url_for('index') }}">На главную</a></section>
+{% endblock %}

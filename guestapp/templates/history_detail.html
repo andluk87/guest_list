@@ -14,7 +14,7 @@
 Удалены: {{ row.removed|default([])|join(', ') or '—' }}
 {% if row.disabled %}<br>Отключены: {{ row.disabled|join(', ') }}{% endif %}</p>
 {% endfor %}
-{% if snapshots and record.finished %}<a class="button" href="{{ url_for('preview',restore_id=record.id) }}">Предпросмотр восстановления</a>{% endif %}
+{% if snapshots and record.finished and can('restore') %}<a class="button" href="{{ url_for('preview',restore_id=record.id) }}">Предпросмотр восстановления</a>{% endif %}
 {% if not record.finished %}<p><a href="{{ url_for('history_detail',operation_id=record.id) }}">Обновить</a></p>{% endif %}
 </section>
 {% endblock %}

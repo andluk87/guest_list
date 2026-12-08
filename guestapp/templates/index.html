@@ -1,25 +1,30 @@
 {% extends 'base.html' %}
 {% block content %}
-<section class="panel">
-  <h1>Главная</h1>
-  <div id="metrics" class="fields">
-    {% for key, label in [('acl','Адресов в ACL'),('routers','Маршрутизаторы'),('available','Доступны'),('differences','Расхождения'),('last','Последняя операция'),('success','Последний успех'),('next','Следующий запуск')] %}
-    <div><small>{{ label }}</small><br><strong data-stat="{{ key }}">{{ stats[key] }}</strong></div>
-    {% endfor %}
-  </div>
-</section>
+<header class="bar"><h1>Панель синхронизации</h1>
+{% if can('sync') %}<a class="button" href="{{ url_for('preview') }}">Предварительный просмотр</a>{% endif %}</header>
 {% if message %}<p role="alert" class="error">{{ message }}</p>{% endif %}
+{% if stats %}
+<div id="metrics" class="metrics" aria-label="Состояние сервиса">
+  {% for key, label in [('acl','Адресов в ACL'),('routers','Маршрутизаторы'),('available','Доступны'),('unreachable','Недоступны'),('differences','Расхождения'),('last','Последняя операция'),('success','Последний успех'),('next','Следующий запуск')] %}
+  {% if key in stats %}<div class="metric{{ ' metric-time' if key in ('last','success','next') else '' }}"><small>{{ label }}</small><strong data-stat="{{ key }}">{{ stats[key] }}</strong></div>{% endif %}
+  {% endfor %}
+</div>
+{% endif %}
+{% if can('lookup') %}
 <section class="panel">
   <h2>Проверка блокировки</h2>
   <form class="fields" method="post" action="{{ url_for('lookup') }}">
     <input type="hidden" name="csrf" value="{{ session.csrf }}">
-    <label>IPv4 или PPP-логин<input name="query" value="{{ query|default('') }}" required></label>
+    <label>IPv4 или PPP-логин<input name="query" value="{{ query|default('') }}" placeholder="Например, 192.0.2.34" required></label>
+    {% if can('routers') %}
     <label>Область<select name="router_id"><option value="">Только источник ACL</option>
       <option value="all"{% if scope == 'all' %} selected{% endif %}>Все активные MikroTik</option>
       {% for router in routers if router.active %}<option value="{{ router.id }}"{% if router.id|string == scope %} selected{% endif %}>{{ router.name }} · {{ router.host }}</option>{% endfor %}
     </select></label>
+    {% endif %}
     <button>Проверить</button>
   </form>
+  <small>{{ 'Для PPP-логина выберите MikroTik: IP определяется по активным сессиям.' if can('routers') else 'Проверка IPv4 по источнику ACL.' }}</small>
   {% if lookup_error %}<p role="alert" class="error">ACL: {{ lookup_error }}</p>{% endif %}
   {% for error in endpoint_errors %}<p class="error">{{ error }}</p>{% endfor %}
   {% if found is defined %}
@@ -28,32 +33,82 @@
     <div class="table"><table><thead><tr><th>IPv4</th><th>Маршрутизатор</th><th>ACL</th><th>Address List</th><th>Результат</th></tr></thead><tbody>
     {% for item in found %}
       <tr><td>{{ item.ip }}</td><td>{{ item.router }}</td><td>{{ 'Неизвестно' if item.acl is none else 'Есть' if item.acl else 'Нет' }}</td>
-      <td>{{ '—' if item.listed is none else 'Есть' if item.listed else 'Нет' }}</td><td>{{ item.state }}</td></tr>
+      <td>{{ '—' if item.listed is none else 'Есть' if item.listed else 'Нет' }}</td><td><span class="badge">{{ item.state }}</span></td></tr>
     {% endfor %}</tbody></table></div>{% endif %}
   {% endif %}
 </section>
+{% endif %}
+<div class="secondary-grid">
+{% if can('routers') %}
 <section class="panel">
-  <div class="bar"><h2>Маршрутизаторы</h2><a class="button" href="{{ url_for('edit_router') }}">Добавить MikroTik</a></div>
-  {% if routers %}<p>{{ routers|length }} настроено · <a href="{{ url_for('routers') }}">Статусы и настройки</a></p>{% else %}<p class="muted">Маршрутизаторы ещё не добавлены.</p>{% endif %}
+  <div class="bar"><h2>Маршрутизаторы</h2>{% if can('router_write') %}<a class="button quiet" href="{{ url_for('edit_router') }}">Добавить MikroTik</a>{% endif %}</div>
+  <p>Активных: <strong data-stat="active_routers">{{ stats.active_routers }}</strong> · Без проверки: <strong data-stat="unchecked">{{ stats.unchecked }}</strong></p>
+  <p><a href="{{ url_for('routers') }}">Статусы и настройки</a></p>
 </section>
+{% endif %}
+{% if can('blocks') %}
 <section class="panel">
-  <div class="bar"><h2>Синхронизация guest_list</h2><a class="button" href="{{ url_for('preview') }}">Предварительный просмотр</a></div>
+  <h2>Источник ACL</h2>
+  <p>Последняя загрузка: <strong data-stat="acl_checked">{{ stats.acl_checked }}</strong></p>
+  <p id="acl-error" class="error" role="status">{{ stats.acl_error or '' }}</p>
+  <p><a href="{{ url_for('blocks') }}">Открыть список адресов</a></p>
+</section>
+{% endif %}
+</div>
+{% if can('history') %}
+<section class="panel">
+  <div class="bar"><h2>Последние операции</h2><a href="{{ url_for('history') }}">Вся история</a></div>
   <p id="sync-progress" role="status">{{ stats.progress.stage }}</p>
+  <div class="table"><table><thead><tr><th>Запуск</th><th>Операция</th><th>Инициатор</th><th>Статус</th></tr></thead><tbody id="recent-operations">
+  {% for row in stats.recent %}<tr><td><a href="{{ url_for('history_detail', operation_id=row.id) }}">{{ row.started }}</a></td><td>{{ row.mode }}</td><td>{{ row.actor }}</td><td><span class="badge">{{ row.stage }}</span></td></tr>
+  {% else %}<tr><td colspan="4" class="muted">Операций пока нет.</td></tr>{% endfor %}
+  </tbody></table></div>
 </section>
+{% endif %}
+{% if not stats and not can('lookup') %}<section class="panel"><p>У вашей учётной записи пока нет доступа к сервисам.</p></section>{% endif %}
+{% if stats %}
 <script>
+  const historyBase = {{ url_for('history')|tojson }};
   async function updateStatus() {
     try {
       const response = await fetch('{{ url_for("status") }}', {cache: 'no-store'});
       if (!response.ok || response.redirected) return;
       const stats = await response.json();
-      document.querySelectorAll('[data-stat]').forEach(node => node.textContent = stats[node.dataset.stat]);
+      document.querySelectorAll('[data-stat]').forEach(node => {
+        if (Object.hasOwn(stats, node.dataset.stat)) node.textContent = stats[node.dataset.stat];
+      });
+      const aclError = document.querySelector('#acl-error');
+      if (aclError) aclError.textContent = stats.acl_error || '';
+      const progress = document.querySelector('#sync-progress');
       const p = stats.progress;
-      const counters = [['ACL', p.size], ['Добавлено', p.added], ['Удалено', p.removed], ['Без изменений', p.unchanged], ['Ошибки', p.errors], ['Прошло, с', p.elapsed]];
-      document.querySelector('#sync-progress').textContent = [p.stage, p.router, ...counters.filter(([, value]) => value !== undefined).map(([name, value]) => name + ': ' + value)].filter(Boolean).join(' · ');
+      if (progress && p) {
+        const counters = [['ACL', p.size], ['Добавлено', p.added], ['Удалено', p.removed], ['Без изменений', p.unchanged], ['Ошибки', p.errors], ['Прошло, с', p.elapsed]];
+        progress.textContent = [p.stage, p.router, ...counters.filter(([, value]) => value !== undefined).map(([name,value]) => name + ': ' + value)].filter(Boolean).join(' · ');
+      }
+      const recent = document.querySelector('#recent-operations');
+      if (recent && stats.recent.length) {
+        const rows = stats.recent.map(entry => {
+          const tr = document.createElement('tr');
+          const link = document.createElement('a');
+          link.href = historyBase + '/' + entry.id;
+          link.textContent = entry.started;
+          tr.insertCell().append(link);
+          tr.insertCell().textContent = entry.mode;
+          tr.insertCell().textContent = entry.actor;
+          const badge = document.createElement('span');
+          badge.className = 'badge';
+          badge.textContent = entry.stage;
+          tr.insertCell().append(badge);
+          return tr;
+        });
+        recent.replaceChildren(...rows);
+      }
     } catch (error) {
-      document.querySelector('#sync-progress').textContent = 'Не удалось обновить статус';
+      const progress = document.querySelector('#sync-progress');
+      if (progress) progress.textContent = 'Не удалось обновить статус';
     }
   }
   setInterval(updateStatus, 5000);
 </script>
+{% endif %}
 {% endblock %}

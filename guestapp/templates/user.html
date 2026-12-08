@@ -1,0 +1,55 @@
+{% extends 'base.html' %}
+{% block title %}Учётная запись{% endblock %}
+{% block content %}
+<section class="panel">
+  <h1>{{ user.username if user and user.id else 'Новый пользователь' }}</h1>
+  {% if error %}<p role="alert" class="error">{{ error }}</p>{% endif %}
+  {% if user and user.bootstrap %}
+    <p>Основной администратор имеет доступ ко всем разделам. Логин и пароль задаются в настройках контейнера.</p>
+  {% else %}
+    <form method="post" action="{{ url_for('user_edit', account_id=user.id if user else none) }}">
+      <input type="hidden" name="csrf" value="{{ session.csrf }}">
+      <div class="fields">
+        <label>Логин<input name="username" value="{{ user.username if user else '' }}" maxlength="64" autocomplete="off" required></label>
+        <label>Пароль<input type="password" name="password" minlength="12" maxlength="512" autocomplete="new-password"{% if not user or not user.id %} required{% else %} placeholder="Оставьте пустым, чтобы сохранить"{% endif %}></label>
+      </div>
+      <label><input type="checkbox" name="active"{% if not user or user.active %} checked{% endif %}> Учётная запись активна</label>
+      <fieldset><legend>Права доступа к сервисам</legend>
+        <div class="permission-grid">
+        {% for permission, label in services.items() if permission in grantable %}
+          <label><input type="checkbox" name="permissions" value="{{ permission }}"{% if user and permission in user.permissions %} checked{% endif %}> {{ label }}</label>
+        {% endfor %}
+        </div>
+        <small>Настройка MikroTik включает диагностику. Синхронизация включает историю, а восстановление — синхронизацию.</small>
+      </fieldset>
+      <div class="actions"><a href="{{ url_for('users') }}">К пользователям</a><button>Сохранить</button></div>
+    </form>
+  {% endif %}
+</section>
+{% if user and user.id %}
+<section class="panel">
+  <h2>Токены входа</h2>
+  {% if issued_token %}
+  <p class="ok" role="status">Токен создан. Скопируйте его сейчас: повторно он не отображается.</p>
+  <code class="token-display">{{ issued_token }}</code>
+  {% endif %}
+  {% if user.active %}
+    <form class="fields" method="post" action="{{ url_for('token_issue', account_id=user.id) }}">
+      <input type="hidden" name="csrf" value="{{ session.csrf }}">
+      <label>Название токена<input name="label" maxlength="80" placeholder="Например, дежурная смена" required></label>
+      <label>Срок действия, дней<input type="number" name="days" min="1" max="90" value="30" required></label>
+      <button>Создать токен</button>
+    </form>
+  {% endif %}
+  {% if tokens %}
+    <div class="table"><table><thead><tr><th>Название</th><th>Создан</th><th>Действует до</th><th>Статус</th><th></th></tr></thead><tbody>
+    {% for token in tokens %}
+    <tr><td>{{ token.label }}</td><td>{{ token.created|localtime }}</td><td>{{ token.expires|localtime }}</td>
+    <td>{{ 'Отозван' if token.revoked else 'Истёк' if token.expires <= token_now else 'Активен' }}</td>
+    <td>{% if not token.revoked and token.expires > token_now %}<form method="post" action="{{ url_for('token_revoke', account_id=user.id, token_id=token.id) }}">
+      <input type="hidden" name="csrf" value="{{ session.csrf }}"><button class="quiet">Отозвать</button></form>{% endif %}</td></tr>
+    {% endfor %}</tbody></table></div>
+  {% else %}<p class="muted">Токенов пока нет.</p>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

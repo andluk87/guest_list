@@ -8,13 +8,15 @@ import os
 import secrets
 import sqlite3
 import time
+import threading
 from contextlib import closing
-from datetime import datetime
+from datetime import datetime, timedelta
 from urllib.request import ProxyHandler, build_opener
 
 from cryptography.fernet import Fernet
-from flask import Flask, Response, abort, redirect, render_template, request, session, url_for
+from flask import Flask, Response, abort, g, redirect, render_template, request, session, url_for
 
+from .accounts import Accounts, SERVICES, timestamp
 from .routeros import RouterError, connect
 from .operations import LABELS, LIMITS, Operations, now
 from .sync import enabled, entries_for, exact_ip
@@ -58,6 +60,9 @@ def create_app(config=None):
     app = Flask(__name__)
     app.config.from_mapping(
         ADMIN_PASSWORD=os.environ.get('ADMIN_PASSWORD'),
+        ADMIN_USERNAME=os.environ.get('ADMIN_USERNAME', 'admin'),
+        SESSION_COOKIE_SECURE=os.environ.get('SESSION_COOKIE_SECURE') == '1',
+        PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
         DATA_KEY=os.environ.get('DATA_KEY'),
         DATABASE=os.environ.get('DATABASE', '/data/guest-list.sqlite3'),
         ACL_URL=os.environ.get('ACL_URL', 'http://10.200.131.253/chukotka2/api/acl_list'),
@@ -117,12 +122,47 @@ def create_app(config=None):
     operations = Operations(database, acl, get_routers, router_connection, app.config)
     app.extensions['operations'] = operations
 
+    accounts = Accounts(database, app.config['ADMIN_USERNAME'], admin_password)
+    app.extensions['accounts'] = accounts
+    required = {
+        'lookup': 'lookup', 'routers': 'routers', 'router_entries': 'routers',
+        'edit_router': 'router_write', 'delete_router': 'router_write',
+        'blocks': 'blocks', 'differences': 'differences', 'history': 'history',
+        'history_detail': 'history', 'preview': 'sync', 'sync': 'sync',
+        'settings': 'settings', 'users': 'users', 'user_edit': 'users',
+        'token_issue': 'users', 'token_revoke': 'users',
+    }
+    public = {'login', 'login_token', 'health', 'static'}
+    authenticated = {'index', 'status', 'logout', 'set_theme'}
+
+    def can(permission):
+        return bool(g.get('account') and permission in g.account['permissions'])
+
+    @app.context_processor
+    def viewer():
+        return {'can': can, 'account': g.get('account'), 'theme': g.get('theme', 'light'),
+                'services': SERVICES}
+
     @app.before_request
     def authorize():
-        if request.endpoint == 'health':
+        endpoint = request.endpoint
+        if endpoint in {'health', 'static'} or endpoint is None:
             return
-        if request.endpoint != 'login' and not session.get('admin'):
+        chosen = request.cookies.get('guest_theme')
+        g.theme = chosen if chosen in {'light', 'dark', 'compact'} else 'light'
+        if session.get('account_id') is not None:
+            g.account = accounts.valid_session(session['account_id'], session.get('revision'),
+                                               session.get('token_id'))
+            if not g.account:
+                session.clear()
+        if endpoint not in public and not g.get('account'):
             return redirect(url_for('login'))
+        if endpoint not in public | authenticated and not can(required.get(endpoint)):
+            abort(403)
+        if endpoint in {'preview', 'sync'} and (
+            request.form.get('restore_id') or request.args.get('restore_id')
+        ) and not can('restore'):
+            abort(403)
         if request.method == 'POST':
             token = session.get('csrf')
             supplied = request.form.get('csrf', '')
@@ -134,18 +174,75 @@ def create_app(config=None):
     def private(response):
         response.headers['Cache-Control'] = 'no-store'
         response.headers['X-Frame-Options'] = 'DENY'
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        response.headers['Referrer-Policy'] = 'no-referrer'
         return response
+
+    attempts = {}
+    attempt_lock = threading.Lock()
+
+    def login_allowed():
+        address = request.remote_addr or 'local'
+        now_monotonic = time.monotonic()
+        with attempt_lock:
+            for key, (start, _) in list(attempts.items()):
+                if now_monotonic - start >= 60:
+                    attempts.pop(key)
+            if address not in attempts and len(attempts) >= 10000:
+                return False
+            start, count = attempts.get(address, (now_monotonic, 0))
+            if count >= 12:
+                return False
+            attempts[address] = (start, count + 1)
+        return True
+
+    def sign_in(account, token_id=None):
+        with attempt_lock:
+            attempts.pop(request.remote_addr or 'local', None)
+        session.clear()
+        session.permanent = True
+        session['account_id'] = account['id']
+        session['revision'] = account['revision']
+        if token_id is not None:
+            session['token_id'] = token_id
+        return redirect(url_for('index'))
 
     @app.route('/login', methods=['GET', 'POST'])
     def login():
-        if request.method == 'POST':
-            supplied = request.form.get('password', '')
-            if hmac.compare_digest(supplied.encode(), admin_password.encode()):
-                session.clear()
-                session['admin'] = True
-                return redirect(url_for('index'))
-            return render_template('login.html', error='Неверный пароль'), 401
-        return render_template('login.html')
+        if request.method == 'GET':
+            return render_template('login.html')
+        if not login_allowed():
+            return render_template('login.html', error='Слишком много попыток. Повторите через минуту.'), 429
+        username = request.form.get('username', '').strip()
+        account = accounts.authenticate(username, request.form.get('password', ''))
+        if account:
+            return sign_in(account)
+        return render_template('login.html', username=username, error='Неверный логин или пароль'), 401
+
+    @app.route('/login/token', methods=['GET', 'POST'])
+    def login_token():
+        if request.method == 'GET':
+            return render_template('login.html', token_mode=True)
+        if not login_allowed():
+            return render_template('login.html', token_mode=True, error='Слишком много попыток. Повторите через минуту.'), 429
+        account, token_id = accounts.authenticate_token(request.form.get('token', '').strip())
+        if account:
+            return sign_in(account, token_id)
+        return render_template('login.html', token_mode=True, error='Токен недействителен, истёк или отозван'), 401
+
+    @app.post('/appearance')
+    def set_theme():
+        theme = request.form.get('theme')
+        if theme not in {'light', 'dark', 'compact'}:
+            abort(400)
+        response = redirect(url_for('index'))
+        response.set_cookie('guest_theme', theme, max_age=31536000, samesite='Strict', httponly=True,
+                            secure=app.config['SESSION_COOKIE_SECURE'])
+        return response
+
+    @app.errorhandler(403)
+    def forbidden(error):
+        return render_template('forbidden.html'), 403
 
     @app.post('/logout')
     def logout():
@@ -164,15 +261,29 @@ def create_app(config=None):
         return datetime.fromisoformat(value).astimezone(
             ZoneInfo(operations.settings()['timezone'])).strftime('%d.%m.%Y %H:%M:%S')
 
-    def op_history(operation_id=None):
+    def op_history(operation_id=None, limit=None):
         with closing(database()) as db:
             if operation_id is None:
-                rows = db.execute('SELECT * FROM operations ORDER BY id DESC').fetchall()
+                rows = db.execute('SELECT * FROM operations ORDER BY id DESC LIMIT ?',
+                                  (-1 if limit is None else limit,)).fetchall()
             else:
                 rows = db.execute('SELECT * FROM operations WHERE id=?', (operation_id,)).fetchall()
         return [dict(row) | {'body': json.loads(row['body'])} for row in rows]
 
     def metrics():
+        stats = full_metrics()
+        allowed = {}
+        for permission, fields in {
+            'routers': ('routers', 'available', 'active_routers', 'unreachable', 'unchecked'),
+            'blocks': ('acl', 'acl_checked', 'acl_error'),
+            'differences': ('differences',),
+            'history': ('last', 'success', 'next', 'progress', 'recent'),
+        }.items():
+            if can(permission):
+                allowed.update({name: stats[name] for name in fields})
+        return allowed
+
+    def full_metrics():
         routers = get_routers()
         observed = operations.observations()
         views = [observed[row['id']] for row in routers if row['active'] and row['id'] in observed]
@@ -183,7 +294,16 @@ def create_app(config=None):
         progress = dict(operations.progress)
         if 'started' in progress:
             progress['elapsed'] = int(time.monotonic() - progress.pop('started'))
+        active = sum(row['active'] for row in routers)
         return {'routers': len(routers), 'available': sum('error' not in row for row in views),
+                'active_routers': active, 'unreachable': sum('error' in row for row in views),
+                'unchecked': active - len(views),
+                'acl_checked': localtime(operations.metadata('acl_checked')),
+                'acl_error': operations.metadata('acl_error'),
+                'recent': [{**{key: row[key] for key in ('id', 'mode', 'actor')},
+                            'started': localtime(row['started']),
+                            'stage': row['body'].get('stage', 'Записано' if row['finished'] else 'Выполняется')}
+                           for row in op_history(limit=5)],
                 'acl': count if source_known else 'Неизвестно',
                 'differences': (sum(len(row.get('issues', [])) for row in views)
                                 if source_known and len(views) == sum(row['active'] for row in routers)
@@ -194,7 +314,8 @@ def create_app(config=None):
                 'progress': progress}
 
     def dashboard(**kwargs):
-        return render_template('index.html', routers=get_routers(), stats=metrics(), **kwargs)
+        return render_template('index.html', routers=get_routers() if can('routers') else [],
+                               stats=metrics(), **kwargs)
 
     @app.get('/')
     def index():
@@ -245,7 +366,7 @@ def create_app(config=None):
                                    'tls=?,list_name=?,connect_timeout=?,active=?,auto_sync=? WHERE id=?',
                                    (*values, router_id))
                         db.execute('DELETE FROM observations WHERE router_id=?', (router_id,))
-                operations.audit('Настройки маршрутизатора', {'name': name, 'host': host})
+                operations.audit('Настройки маршрутизатора', {'name': name, 'host': host}, actor=g.account['username'])
             finally:
                 operations.lock.release()
         except (ValueError, sqlite3.IntegrityError) as error:
@@ -264,7 +385,7 @@ def create_app(config=None):
                 db.execute('DELETE FROM routers WHERE id=?', (router_id,))
                 db.execute('DELETE FROM observations WHERE router_id=?', (router_id,))
                 db.execute('DELETE FROM snapshots WHERE router_id=?', (router_id,))
-            operations.audit('Удаление маршрутизатора из панели', {'name': router['name'], 'host': router['host']})
+            operations.audit('Удаление маршрутизатора из панели', {'name': router['name'], 'host': router['host']}, actor=g.account['username'])
         finally:
             operations.lock.release()
         return redirect(url_for('routers'))
@@ -314,7 +435,7 @@ def create_app(config=None):
         if not confirmation:
             abort(400, 'Сначала откройте Dry Run')
         if not operations.start([router_id] if router_id is not None else None,
-                                confirmation=confirmation, restore_id=restore_id):
+                                confirmation=confirmation, restore_id=restore_id, actor=g.account['username']):
             return dashboard(message='Операция уже выполняется'), 409
         return redirect(url_for('history'))
 
@@ -330,6 +451,8 @@ def create_app(config=None):
         except Exception as error:
             addresses = None
             acl_error = str(error) or type(error).__name__
+        if scope and not can('routers'):
+            abort(403)
         try:
             scope_id = int(scope) if scope and scope != 'all' else None
         except ValueError:
@@ -458,12 +581,79 @@ def create_app(config=None):
         error = None
         if request.method == 'POST':
             try:
-                operations.save_settings(request.form)
+                operations.save_settings(request.form, actor=g.account['username'])
                 return redirect(url_for('settings'))
             except ValueError as exc:
                 error = str(exc)
         return render_template('settings.html', values=operations.settings(), labels=LABELS,
                                limits=LIMITS, error=error,
                                telegram=bool(app.config['TELEGRAM_TOKEN'] and app.config['TELEGRAM_CHAT_ID']))
+
+    def can_manage(account):
+        actor = g.account
+        return actor['bootstrap'] or (not account['bootstrap'] and
+                                      account['permissions'] <= actor['permissions'])
+
+    @app.get('/users')
+    def users():
+        return render_template('users.html', users=[row for row in accounts.all() if can_manage(row)])
+
+    def user_page(account, **context):
+        return render_template('user.html', user=account,
+                               tokens=accounts.tokens(account['id']) if account and account.get('id') else [],
+                               token_now=timestamp(), grantable=g.account['permissions'], **context)
+
+    @app.route('/users/new', methods=['GET', 'POST'], defaults={'account_id': None})
+    @app.route('/users/<int:account_id>', methods=['GET', 'POST'])
+    def user_edit(account_id):
+        account = accounts.get(account_id) if account_id is not None else None
+        if account_id is not None and not account:
+            abort(404)
+        if account and not can_manage(account):
+            abort(403)
+        if request.method == 'GET':
+            return user_page(account)
+        form = request.form
+        username = form.get('username', '').strip()
+        permissions = form.getlist('permissions')
+        if not set(permissions) <= g.account['permissions']:
+            abort(403)
+        try:
+            accounts.save(account_id, username, form.get('password', ''), permissions, 'active' in form)
+        except (ValueError, sqlite3.IntegrityError) as error:
+            message = 'Этот логин уже занят' if isinstance(error, sqlite3.IntegrityError) else str(error)
+            return user_page({'id': account_id, 'username': username, 'permissions': permissions,
+                              'active': 'active' in form, 'bootstrap': account and account['bootstrap']},
+                             error=message), 400
+        operations.audit('Настройки учётной записи', {'username': username}, actor=g.account['username'])
+        return redirect(url_for('users'))
+
+    @app.post('/users/<int:account_id>/tokens')
+    def token_issue(account_id):
+        account = accounts.get(account_id)
+        if not account:
+            abort(404)
+        if not can_manage(account):
+            abort(403)
+        try:
+            token = accounts.issue_token(account_id, request.form.get('label', '').strip(),
+                                         int(request.form.get('days', '')))
+        except ValueError as error:
+            return user_page(account, error=str(error)), 400
+        operations.audit('Создание токена входа', {'username': account['username']}, actor=g.account['username'])
+        return user_page(account, issued_token=token)
+
+    @app.post('/users/<int:account_id>/tokens/<int:token_id>/revoke')
+    def token_revoke(account_id, token_id):
+        account = accounts.get(account_id)
+        if not account:
+            abort(404)
+        if not can_manage(account):
+            abort(403)
+        if not accounts.revoke_token(account_id, token_id):
+            abort(404)
+        operations.audit('Отзыв токена входа', {'username': account['username'], 'token_id': token_id},
+                         actor=g.account['username'])
+        return redirect(url_for('user_edit', account_id=account_id))
 
     return app

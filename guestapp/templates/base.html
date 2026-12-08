@@ -1,29 +1,34 @@
 <!doctype html>
-<html lang="ru">
+<html lang="ru" data-theme="{{ theme }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Guest List · {% block title %}MikroTik{% endblock %}</title>
-  <style>
-    *{box-sizing:border-box}body{margin:0;background:#f2f5f8;color:#14253b;font:16px/1.5 system-ui,sans-serif}
-    header{background:#112941;color:#fff}header>div,main{max-width:1080px;margin:auto;padding:20px 24px}
-    header>div,.bar,.actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
-    nav{display:flex;flex-wrap:wrap;gap:12px}nav a{color:white}dl dd{overflow-wrap:anywhere;margin-bottom:8px}
-    main{padding-block:32px}.panel{background:white;border:1px solid #dce5ee;border-radius:12px;padding:22px;margin-bottom:20px}
-    .narrow{max-width:560px;margin-inline:auto}h1,h2{line-height:1.15;margin:0 0 16px}h1{font-size:28px}h2{font-size:20px}
-    form{margin:0}.fields{display:flex;align-items:end;gap:12px;flex-wrap:wrap}.fields label{flex:1 1 200px}
-    label{display:block;font-weight:600;margin-bottom:8px}input:not([type=checkbox]),select{display:block;width:100%;margin-top:5px;padding:9px 10px;border:1px solid #aebccd;border-radius:6px;background:white;color:inherit;font:inherit}
-    button,.button{display:inline-block;background:#12675b;color:white;border:0;border-radius:6px;padding:10px 14px;font:inherit;font-weight:650;text-decoration:none;cursor:pointer}
-    button:disabled{opacity:.55;cursor:default}.quiet{background:#e8eff6;color:#173650}a{color:#145c63}
-    .table{overflow:auto}table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:9px 10px;border-bottom:1px solid #e3ebf2;vertical-align:top}th{color:#506077;font-size:14px}
-    .muted{color:#51647a}.error{color:#9a262b}.ok{color:#17665b}code{overflow-wrap:anywhere}
-  </style>
+  <title>{% block title %}Главная{% endblock %} · Guest List</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='panel.css') }}">
 </head>
-<body>
-  <header><div><strong>MikroTik / Guest List</strong>{% if session.admin %}
-    <nav aria-label="Разделы">{% for endpoint,label in [('index','Главная'),('routers','Маршрутизаторы'),('blocks','Список блокировок'),('differences','Расхождения'),('history','История'),('settings','Настройки')] %}<a href="{{ url_for(endpoint) }}">{{ label }}</a>{% endfor %}</nav>
-    <form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf" value="{{ session.csrf }}"><button class="quiet">Выйти</button></form>
-  {% endif %}</div></header>
+<body class="{{ 'workspace' if account else 'signed-out' }}">
+  {% if account %}
+  <aside class="sidebar">
+    <a class="brand" href="{{ url_for('index') }}"><span class="brand-mark" aria-hidden="true">GL</span><span>Guest List<small>MikroTik</small></span></a>
+    <nav aria-label="Разделы">
+      {% for endpoint,label,permission in [('index','Главная',none),('routers','Маршрутизаторы','routers'),('blocks','Список блокировок','blocks'),('differences','Расхождения','differences'),('history','История операций','history'),('settings','Настройки','settings'),('users','Пользователи','users')] %}
+      {% if not permission or can(permission) %}
+      <a href="{{ url_for(endpoint) }}"{% if request.endpoint == endpoint or (endpoint == 'routers' and request.endpoint in ['edit_router','router_entries']) or (endpoint == 'history' and request.endpoint in ['history_detail','preview']) or (endpoint == 'users' and request.endpoint in ['user_edit','token_issue','token_revoke']) %} aria-current="page"{% endif %}>{{ label }}</a>
+      {% endif %}
+      {% endfor %}
+    </nav>
+    <div class="sidebar-foot">
+      <form method="post" action="{{ url_for('set_theme') }}" class="appearance">
+        <input type="hidden" name="csrf" value="{{ session.csrf }}">
+        <label for="theme">Оформление</label>
+        <div class="appearance-control"><select id="theme" name="theme"><option value="light"{% if theme == 'light' %} selected{% endif %}>Светлое</option><option value="dark"{% if theme == 'dark' %} selected{% endif %}>Тёмное</option><option value="compact"{% if theme == 'compact' %} selected{% endif %}>Компактное</option></select><button class="quiet" aria-label="Применить оформление" title="Применить оформление">✓</button></div>
+      </form>
+      <div class="user-strip"><strong>{{ account.username }}</strong>
+        <form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf" value="{{ session.csrf }}"><button class="quiet">Выйти</button></form>
+      </div>
+    </div>
+  </aside>
+  {% endif %}
   <main>{% block content %}{% endblock %}</main>
 </body>
 </html>

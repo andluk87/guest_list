@@ -1,0 +1,122 @@
+:root {
+  color-scheme: light;
+  --bg: #edf2f6;
+  --surface: #fff;
+  --inset: #f5f8fa;
+  --line: #d7e1e9;
+  --ink: #14283b;
+  --muted: #4a6276;
+  --side: #102637;
+  --side-text: #e8f4fa;
+  --side-hover: #254759;
+  --accent: #006659;
+  --accent-text: #fff;
+  --danger: #a12635;
+  --positive: #146747;
+  --focus: #148d83;
+  --radius: 14px;
+  --panel-pad: 24px;
+  --row-pad: 11px;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #101a26;
+  --surface: #182636;
+  --inset: #142131;
+  --line: #30455b;
+  --ink: #ecf4fa;
+  --muted: #adc1d4;
+  --side: #0c1521;
+  --side-hover: #23384e;
+  --accent: #77e0c3;
+  --accent-text: #0b2b26;
+  --danger: #ffa4a9;
+  --positive: #83e3b1;
+  --focus: #77e0c3;
+}
+:root[data-theme="compact"] {
+  --bg: #eaf0f9;
+  --inset: #f1f5fe;
+  --side: #182b55;
+  --side-hover: #314b83;
+  --accent: #294ea0;
+  --focus: #315eb9;
+  --radius: 7px;
+  --panel-pad: 15px;
+  --row-pad: 6px;
+}
+* { box-sizing: border-box }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 system-ui, sans-serif }
+a { color: var(--accent); text-underline-offset: .2em }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px }
+.workspace { display: grid; grid-template-columns: 230px minmax(0, 1fr); min-height: 100vh }
+.sidebar { position: sticky; top: 0; height: 100dvh; display: flex; flex-direction: column; gap: 30px; padding: 22px 15px; background: var(--side); color: var(--side-text); overflow: auto }
+.brand { display: flex; gap: 12px; align-items: center; padding-inline: 5px; text-decoration: none; font-size: 19px; font-weight: 750; color: inherit; line-height: 1.15 }
+.brand small { display: block; font-size: 12px; font-weight: 500; margin-top: 4px; opacity: .8 }
+.brand-mark { display: grid; place-items: center; min-width: 39px; min-height: 39px; border-radius: 10px; background: #98e3cf; color: #173834; font-size: 13px }
+nav { display: grid; gap: 4px }
+nav a { padding: 10px 12px; border-radius: 7px; color: inherit; text-decoration: none }
+nav a:hover, nav a[aria-current="page"] { background: var(--side-hover) }
+nav a[aria-current="page"] { font-weight: 700 }
+.sidebar-foot { margin-top: auto; display: grid; gap: 18px }
+.appearance-control, .user-strip { display: flex; align-items: center; gap: 8px }
+.user-strip { justify-content: space-between; overflow-wrap: anywhere }
+.appearance-control select { margin: 0 }
+.sidebar .quiet { flex: 0 0 auto; padding: 8px; color: #173449; background: #e5eef5 }
+main { width: min(100%, 1320px); margin-inline: auto; padding: 32px clamp(16px, 3.5vw, 52px) }
+.signed-out { min-height: 100vh; display: grid; place-items: center }
+.signed-out main { width: min(100%, 540px) }
+.login-panel { padding: clamp(20px, 5vw, 42px) }
+.login-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 24px; font-weight: 700 }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--panel-pad); margin-bottom: 18px }
+.narrow { max-width: 720px; margin-inline: auto }
+h1, h2, h3 { line-height: 1.2; margin: 0 0 12px; letter-spacing: -.025em }
+h1 { font-size: clamp(26px, 3vw, 38px) }
+h2 { font-size: 21px }
+h3 { font-size: 17px }
+p { margin: 8px 0 12px }
+.bar, .actions, .fields { display: flex; align-items: center; gap: 12px; flex-wrap: wrap }
+.bar, .actions { justify-content: space-between }
+.bar h1, .bar h2 { margin: 0 }
+.fields { align-items: end }
+.fields label { flex: 1 1 160px }
+.fields > button { margin-bottom: 8px }
+form { margin: 0 }
+label { display: block; font-weight: 600; margin-bottom: 8px }
+input:not([type=checkbox]), select { display: block; width: 100%; margin-top: 5px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--inset); color: var(--ink); font: inherit }
+button, .button { display: inline-flex; align-items: center; justify-content: center; padding: 9px 13px; border: 1px solid transparent; border-radius: 7px; background: var(--accent); color: var(--accent-text); text-decoration: none; font: inherit; font-weight: 650; cursor: pointer }
+button:disabled { opacity: .55; cursor: default }
+.quiet { color: var(--ink); background: var(--inset); border-color: var(--line) }
+.table { overflow: auto }
+table { width: 100%; border-collapse: collapse; text-align: left }
+th, td { padding: var(--row-pad) 10px; border-bottom: 1px solid var(--line); vertical-align: top }
+th { color: var(--muted); font-size: 13px; font-weight: 650 }
+tbody tr:hover { background: var(--inset) }
+.muted, small { color: var(--muted) }
+.sidebar small { color: inherit }
+.error { color: var(--danger) }
+.ok { color: var(--positive) }
+code, dl dd { overflow-wrap: anywhere }
+dl dd { margin-bottom: 8px }
+hr { border: 0; border-top: 1px solid var(--line); margin-block: 20px }
+.metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 12px; margin-block: 18px }
+.metric { min-width: 0; padding: 14px; background: var(--inset); border: 1px solid var(--line); border-radius: 9px }
+.metric small, .metric strong { display: block }
+.metric strong { font-size: clamp(18px, 2vw, 24px); overflow-wrap: anywhere; margin-top: 3px }
+.metric-time strong { font-size: 15px }
+.secondary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 18px }
+.badge { display: inline-flex; align-items: center; padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; font-size: 13px; background: var(--inset) }
+.permission-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 5px 12px }
+.permission-grid label { padding: 7px 8px; background: var(--inset); border-radius: 6px }
+.token-display { display: block; padding: 12px; border: 1px solid var(--line); background: var(--inset); user-select: all }
+fieldset { border: 1px solid var(--line); border-radius: var(--radius); margin: 12px 0; padding: 12px }
+@media (max-width: 760px) {
+  .workspace { grid-template-columns: 1fr }
+  .sidebar { position: static; height: auto; padding: 14px; gap: 12px }
+  nav { display: flex; flex-wrap: wrap }
+  nav a { padding: 5px 8px }
+  .sidebar-foot { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap }
+  .appearance { display: flex; gap: 8px; align-items: center }
+  .appearance label { margin: 0 }
+  main { padding-block: 19px }
+}
