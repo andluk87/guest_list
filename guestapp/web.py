@@ -156,7 +156,7 @@ def create_app(config=None):
         'lookup': 'lookup', 'routers': 'routers', 'router_entries': 'routers',
         'edit_router': 'router_write', 'delete_router': 'router_write',
         'blocks': 'blocks', 'differences': 'differences', 'history': 'history',
-        'history_detail': 'history', 'preview': 'sync', 'sync': 'sync',
+        'history_detail': 'history', 'sync_schedule': 'history', 'preview': 'sync', 'sync': 'sync',
         'settings': 'settings', 'users': 'users', 'user_edit': 'users',
         'token_issue': 'users', 'token_revoke': 'users', 'password_reset': 'users',
         'bulk_routers': 'router_write', 'profiles': 'api_profiles', 'profile_edit': 'api_profiles',
@@ -328,7 +328,20 @@ def create_app(config=None):
         }.items():
             if can(permission):
                 allowed.update({name: stats[name] for name in fields})
-        return allowed
+        links = {}
+        for key, endpoint, arguments in (
+            ('acl', 'blocks', {}), ('routers', 'routers', {}),
+            ('available', 'routers', {'availability': 'available'}),
+            ('unreachable', 'routers', {'availability': 'unreachable'}),
+            ('differences', 'differences', {}), ('next', 'sync_schedule', {}),
+        ):
+            if key in allowed:
+                links[key] = url_for(endpoint, **arguments)
+        if 'last' in allowed:
+            for key, operation_id in (('last', stats['last_id']), ('success', stats['success_id'])):
+                links[key] = (url_for('history_detail', operation_id=operation_id)
+                              if operation_id is not None else url_for('history'))
+        return allowed | {'links': links} if allowed else {}
 
     def full_metrics():
         routers = get_routers()
@@ -337,7 +350,10 @@ def create_app(config=None):
         with closing(database()) as db:
             count = db.execute('''SELECT count(*) FROM (SELECT ip FROM acl_state WHERE present=1
                                 UNION SELECT ip FROM source_acl_state WHERE present=1)''').fetchone()[0]
-            latest = db.execute("SELECT body FROM operations WHERE mode IN ('Вручную','Автоматически','Восстановление') ORDER BY id DESC LIMIT 1").fetchone()
+            latest = db.execute("SELECT id,body FROM operations WHERE mode IN ('Вручную','Автоматически','Восстановление') ORDER BY id DESC LIMIT 1").fetchone()
+            success = db.execute("""SELECT id,finished FROM operations
+                WHERE mode IN ('Вручную','Автоматически') AND finished IS NOT NULL
+                  AND json_extract(body, '$.stage')='Успешно' ORDER BY id DESC LIMIT 1""").fetchone()
         ids = {row['source_id'] or 0 for row in routers if row['active']} or {0}
         suffixes = [f':{i}' if i else '' for i in ids]
         source_errors = [operations.metadata('acl_error' + suffix) for suffix in suffixes]
@@ -360,8 +376,10 @@ def create_app(config=None):
                 'differences': (sum(len(row.get('issues', [])) for row in views)
                                 if source_known and len(views) == sum(row['active'] for row in routers)
                                 and all('issues' in row for row in views) else 'Неизвестно'),
-                'last': (json.loads(latest[0]).get('stage', 'Выполняется') if latest else '—'),
-                'success': localtime(operations.metadata('last_success')),
+                'last': (json.loads(latest['body']).get('stage', 'Выполняется') if latest else '—'),
+                'last_id': latest['id'] if latest else None,
+                'success_id': success['id'] if success else None,
+                'success': localtime(success['finished'] if success else operations.metadata('last_success')),
                 'next': localtime(operations.next_run),
                 'progress': progress}
 
@@ -429,9 +447,25 @@ def create_app(config=None):
     def status():
         return metrics()
 
+    @app.get('/schedule')
+    def sync_schedule():
+        settings = operations.settings()
+        eligible = [row for row in get_routers() if row['active'] and row['auto_sync']]
+        return render_template('schedule.html', interval=settings['interval'], next_run=operations.next_run,
+                               running=operations.lock.locked(), eligible=eligible if can('routers') else None)
+
     @app.get('/routers')
     def routers():
-        return render_template('routers.html', routers=get_routers(), observed=operations.observations(), modes=MODES)
+        availability = request.args.get('availability', '')
+        if availability not in ('', 'available', 'unreachable'):
+            abort(400)
+        rows = get_routers()
+        observed = operations.observations()
+        if availability:
+            rows = [row for row in rows if row['active'] and row['id'] in observed
+                    and ('error' in observed[row['id']]) == (availability == 'unreachable')]
+        return render_template('routers.html', routers=rows, observed=observed, modes=MODES,
+                               availability=availability)
 
     def router_form(template, **context):
         return render_template(template, profiles=profile_list() if can('api_profiles') else [],

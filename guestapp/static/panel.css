@@ -128,3 +128,9 @@ main { min-width: 0 }
 @media (max-width: 760px) {
   .workspace { grid-template-columns: minmax(0, 1fr) }
 }
+
+.metric-link { color: var(--ink); text-decoration: none }
+.metric-link:hover, .metric-link:focus-visible { border-color: var(--accent) }
+.metric-link:hover small { color: var(--accent); text-decoration: underline }
+.router-filters { display: flex; flex-wrap: wrap; gap: 7px }
+.router-filters .is-selected { border-color: var(--accent); color: var(--accent) }

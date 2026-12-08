@@ -6,7 +6,7 @@
 {% if stats %}
 <div id="metrics" class="metrics" aria-label="Состояние сервиса">
   {% for key, label in [('acl','Адресов в ACL'),('routers','Маршрутизаторы'),('available','Доступны'),('unreachable','Недоступны'),('differences','Расхождения'),('last','Последняя операция'),('success','Последний успех'),('next','Следующий запуск')] %}
-  {% if key in stats %}<div class="metric{{ ' metric-time' if key in ('last','success','next') else '' }}"><small>{{ label }}</small><strong data-stat="{{ key }}">{{ stats[key] }}</strong></div>{% endif %}
+  {% if key in stats %}<a class="metric metric-link{{ ' metric-time' if key in ('last','success','next') else '' }}" data-metric-link="{{ key }}" href="{{ stats.links[key] }}"><small>{{ label }}</small><strong data-stat="{{ key }}">{{ stats[key] }}</strong></a>{% endif %}
   {% endfor %}
 </div>
 {% endif %}
@@ -77,6 +77,10 @@
       const stats = await response.json();
       document.querySelectorAll('[data-stat]').forEach(node => {
         if (Object.hasOwn(stats, node.dataset.stat)) node.textContent = stats[node.dataset.stat];
+      });
+      document.querySelectorAll('[data-metric-link]').forEach(node => {
+        const link = stats.links?.[node.dataset.metricLink];
+        if (link) node.href = link;
       });
       const aclError = document.querySelector('#acl-error');
       if (aclError) aclError.textContent = stats.acl_error || '';

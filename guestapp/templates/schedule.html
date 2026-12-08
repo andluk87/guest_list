@@ -1,0 +1,22 @@
+{% extends 'base.html' %}
+{% block title %}Расписание синхронизации{% endblock %}
+{% block content %}
+<section class="panel">
+  <a href="{{ url_for('index') }}">← На главную</a>
+  <h1>Расписание синхронизации</h1>
+  <dl>
+    <dt>Режим</dt><dd>{{ 'По расписанию' if interval else 'Ручной' }}</dd>
+    {% if interval %}<dt>Интервал</dt><dd>{{ interval }} с</dd>{% endif %}
+    <dt>Следующая проверка расписания</dt><dd>{{ next_run|localtime if interval else '—' }}</dd>
+    <dt>Текущая операция</dt><dd>{{ 'Идёт синхронизация' if running else 'Ожидание' }}</dd>
+  </dl>
+  {% if eligible is not none %}
+  <h2>MikroTik с включённым расписанием</h2>
+  {% if eligible %}
+    <ul>{% for router in eligible %}<li>{{ router.name }} · {{ router.host }}</li>{% endfor %}</ul>
+  {% else %}<p class="muted">Устройств с включённым расписанием нет.</p>{% endif %}
+  {% endif %}
+  <div class="actions"><a href="{{ url_for('history') }}">История операций</a>
+  {% if can('settings') %}<a class="button quiet" href="{{ url_for('settings') }}">Настроить расписание</a>{% endif %}</div>
+</section>
+{% endblock %}

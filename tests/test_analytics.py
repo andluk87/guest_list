@@ -117,3 +117,33 @@ class AnalyticsTest(unittest.TestCase):
             session['session_id'] = service.open_session(account, None, self.app.permanent_session_lifetime)
         for detail in ('added', 'removed', 'checks', 'operations'):
             self.assertEqual(client.get('/analytics/' + detail).status_code, 403)
+
+    def test_home_metrics_link_to_corresponding_records(self):
+        stamp = '2026-12-09T12:00:00+00:00'
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.executemany('INSERT INTO routers (name,host,port,version,username,password,tls) VALUES (?,?,8728,7,?,X\'\',0)', [
+                ('Online', '192.0.2.1', 'api'), ('Offline', '192.0.2.2', 'api'),
+                ('Unchecked', '192.0.2.3', 'api'),
+            ])
+            db.executemany('INSERT INTO observations VALUES (?,?,?)',
+                           [(1, stamp, '{}'), (2, stamp, json.dumps({'error': 'timeout'}))])
+            db.executemany('INSERT INTO operations (started,finished,mode,actor,body) VALUES (?,?,?,?,?)', [
+                (stamp, stamp, 'Вручную', 'admin', '{"stage":"Успешно"}'),
+                (stamp, stamp, 'Автоматически', 'app', '{"stage":"Ошибка"}'),
+            ])
+        links = self.client.get('/status').json['links']
+        self.assertEqual(links, {'acl': '/blocks', 'routers': '/routers',
+                                 'available': '/routers?availability=available',
+                                 'unreachable': '/routers?availability=unreachable',
+                                 'differences': '/differences', 'last': '/history/2',
+                                 'success': '/history/1', 'next': '/schedule'})
+        home = self.client.get('/').get_data(as_text=True)
+        for key, url in links.items():
+            self.assertIn(f'data-metric-link="{key}" href="{url}"', home)
+        available = self.client.get(links['available']).get_data(as_text=True)
+        unreachable = self.client.get(links['unreachable']).get_data(as_text=True)
+        self.assertIn('Online', available)
+        self.assertNotIn('Offline', available)
+        self.assertIn('Offline', unreachable)
+        self.assertNotIn('Unchecked', unreachable)
+        self.assertIn('Расписание синхронизации', self.client.get(links['next']).get_data(as_text=True))
