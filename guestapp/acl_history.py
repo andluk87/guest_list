@@ -16,6 +16,8 @@ class AclHistory:
                 CREATE TABLE IF NOT EXISTS acl_events (
                     id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL, check_id INTEGER,
                     ip TEXT NOT NULL, observed TEXT NOT NULL, action TEXT NOT NULL, reason TEXT);
+                CREATE INDEX IF NOT EXISTS acl_events_time ON acl_events(observed);
+                CREATE INDEX IF NOT EXISTS acl_checks_time ON acl_checks(observed);
                 CREATE INDEX IF NOT EXISTS acl_events_source_time ON acl_events(source_id, observed DESC, id DESC);
                 CREATE INDEX IF NOT EXISTS acl_events_source_ip ON acl_events(source_id, ip, observed DESC);
                 CREATE INDEX IF NOT EXISTS acl_checks_source_time ON acl_checks(source_id, id DESC);

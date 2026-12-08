@@ -17,6 +17,7 @@ from urllib.request import ProxyHandler, build_opener
 from cryptography.fernet import Fernet
 from flask import Flask, Response, abort, g, redirect, render_template, request, session, url_for
 
+from .analytics import acl_activity, day_ranges, operations_activity
 from .accounts import Accounts, SERVICES, timestamp
 from .routeros import RouterError, connect
 from .operations import LABELS, LIMITS, Operations, now
@@ -163,7 +164,7 @@ def create_app(config=None):
         'source_refresh': 'sources',
     }
     public = {'login', 'login_token', 'health', 'static'}
-    authenticated = {'index', 'status', 'logout', 'set_theme', 'password_change'}
+    authenticated = {'index', 'status', 'logout', 'set_theme', 'password_change', 'analytics'}
 
     def can(permission):
         return bool(g.get('account') and not g.account['must_change_password']
@@ -371,6 +372,42 @@ def create_app(config=None):
     @app.get('/')
     def index():
         return dashboard()
+
+    @app.get('/analytics')
+    def analytics():
+        acl_visible, history_visible, routers_visible = (can(permission) for permission in ('sources', 'history', 'routers'))
+        if not (acl_visible or history_visible or routers_visible):
+            abort(403)
+        days = request.args.get('days', 30, type=int)
+        if days not in (7, 30, 90):
+            days = 30
+        source_id = request.args.get('source_id', type=int) if acl_visible else None
+        sources = source_list() if acl_visible else []
+        if source_id is not None and not any(source['id'] == source_id for source in sources):
+            abort(404)
+        zone = ZoneInfo(operations.settings()['timezone'])
+        ranges = list(day_ranges(datetime.now(timezone.utc), days, zone))
+        with closing(database()) as db:
+            acl_stats = acl_activity(db, ranges, source_id) if acl_visible else None
+            operation_stats = operations_activity(db, ranges) if history_visible else None
+        summaries = operations.acl_history.summaries() if acl_visible else {}
+        observed = operations.observations() if routers_visible else {}
+        routers = [row for row in get_routers() if row['active']] if routers_visible else []
+        fleet = {'available': 0, 'failed': 0, 'unknown': 0, 'issues': []}
+        for router in routers:
+            info = observed.get(router['id'])
+            if not info:
+                fleet['unknown'] += 1
+            elif info.get('error'):
+                fleet['failed'] += 1
+                fleet['issues'].append({'name': router['name'], 'error': info['error'], 'checked': info['checked']})
+            else:
+                fleet['available'] += 1
+        source_rows = [dict(source) | summaries.get(source['id'], {}) for source in sources
+                       if source_id is None or source['id'] == source_id]
+        return render_template('analytics.html', days=days, selected_source=source_id, sources=sources,
+                               source_rows=source_rows, acl_stats=acl_stats, operation_stats=operation_stats,
+                               fleet=fleet if routers_visible else None, zone=zone)
 
     @app.get('/status')
     def status():
